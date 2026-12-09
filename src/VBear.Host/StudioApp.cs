@@ -27,6 +27,8 @@ public static class StudioApp
         builder.Services.AddSingleton<HeartbeatSource>();
         builder.Services.AddHostedService<HeartbeatService>();
         builder.Services.AddSignalR();
+        // HostStartup turns bind failures into one friendly line; keep the framework from also dumping the stack trace.
+        StartupNoise.Configure(builder.Logging);
 
         // Set in code as well as in appsettings.json: appsettings.json is only found when the working
         // directory is the project directory, and Host filtering must not depend on that.

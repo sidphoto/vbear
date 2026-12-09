@@ -20,7 +20,7 @@
 - v2 分支採孤兒分支 v2-csharp-studio，worktree ~/projects/vbear-v2。
 
 - 2026-12-09 審查員第 2 輪 PASS（第 1 輪退回：loopback 綁定、AllowedHosts、STATE 不實，已修）；本機 commit，未 push。內容：VBear.sln 骨架、v1-legacy、v1.0-legacy-final、worktree。細節見 docs/INVENTORY-P0.md、docs/DEPENDENCIES.md、docs/evidence/p0-window.png。
-- 已知事項：`dotnet run` 視窗模式用固定埠 5248（launchSettings），被佔用時改用 `--no-launch-profile`。
+- 已知事項：`dotnet run` 視窗模式用固定埠 5248（launchSettings）；P1-a 之前被佔用會直接失敗，現已自動改用空埠。
 - 注意：前端沒有 npm test（白名單不含測試框架），驗收用 `npm run build`（tsc 型別檢查 + vite build）。
 
 ## 董事長決定（2026-12-09 22:57）
@@ -33,5 +33,6 @@
 
 ## Phase 1：進行中（P1-a：埠修正）
 - 2026-12-09 任務單 P1-a：寫入董事長決定；修 5248 埠被佔用時的啟動行為。
+- 已修：埠被佔用時自動改用 127.0.0.1 空埠並印繁中說明；其他綁定失敗印繁中訊息、結束碼 3（loopback 拒絕仍為 2）。見 docs/ARCHITECTURE.md「Exit codes and port fallback」、docs/evidence/p1a-port-fallback.png。待審查。
 
 ## Phase 2～4：未開始

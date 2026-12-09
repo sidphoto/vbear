@@ -18,9 +18,16 @@ public sealed class HeartbeatService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(options.Value.HeartbeatIntervalMs));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        try
         {
-            await hub.Clients.All.SendAsync(StudioHub.HeartbeatEvent, source.Next(), stoppingToken);
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                await hub.Clients.All.SendAsync(StudioHub.HeartbeatEvent, source.Next(), stoppingToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal stop, or the host was disposed after a failed start: not a crash worth a Critical log.
         }
     }
 }

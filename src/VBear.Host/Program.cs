@@ -1,35 +1,17 @@
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Photino.NET;
 using VBear.Host;
 
 // --headless (or VBEAR_HEADLESS=1): serve the API and web UI without the native window (CI, tests).
 var (headless, hostArgs) = StudioApp.ParseArgs(args);
-var app = StudioApp.Build(hostArgs);
 
 // Fail closed: both modes listen on 127.0.0.1 only, whatever ASPNETCORE_URLS / --urls / settings say.
+// If the configured port is busy, HostStartup falls back to a free loopback port.
+// Exit codes: 0 ok, 2 non-loopback address refused, 3 could not bind (see docs/ARCHITECTURE.md).
+var started = await HostStartup.StartAsync(() => StudioApp.Build(hostArgs), Console.Out, Console.Error);
+if (started.App is not { } app) return started.ExitCode;
+
 try
 {
-    var urls = LoopbackPolicy.Resolve(app.Configuration);
-    app.Urls.Clear();
-    foreach (var u in urls) app.Urls.Add(u);
-}
-catch (ListenAddressException ex)
-{
-    Console.Error.WriteLine($"VBear Host refused to start: {ex.Message}");
-    return 2;
-}
-
-app.Start();
-try
-{
-    var bound = app.Services.GetRequiredService<IServer>()
-        .Features.Get<IServerAddressesFeature>()!.Addresses.ToList();
-    LoopbackPolicy.EnsureLoopbackOnly(bound);
-
-    var url = bound.First();
-    Console.WriteLine($"VBear Studio listening on {url}");
-
     if (headless)
     {
         await app.WaitForShutdownAsync();
@@ -42,14 +24,9 @@ try
             .SetUseOsDefaultSize(false)
             .SetSize(1100, 720)
             .Center()
-            .Load(new Uri(url))
+            .Load(new Uri(started.Url!))
             .WaitForClose();
     }
-}
-catch (ListenAddressException ex)
-{
-    Console.Error.WriteLine($"VBear Host stopped: {ex.Message}");
-    return 2;
 }
 finally
 {
