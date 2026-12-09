@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Photino.NET" Version="4.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VBear.Core\VBear.Core.csproj" />
+    <ProjectReference Include="..\VBear.Mcp\VBear.Mcp.csproj" />
+    <ProjectReference Include="..\VBear.Agents\VBear.Agents.csproj" />
+    <ProjectReference Include="..\VBear.Data\VBear.Data.csproj" />
+  </ItemGroup>
+
+</Project>

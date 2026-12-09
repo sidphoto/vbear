@@ -1,0 +1,13 @@
+:root { color-scheme: light dark; font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif; }
+body { margin: 0; background: #1b1a22; color: #f3efe6; }
+.studio { max-width: 640px; margin: 0 auto; padding: 48px 24px; }
+h1 { margin: 0; font-size: 2rem; }
+.subtitle { margin: 4px 0 32px; color: #b9b2a3; }
+.card { background: #2a2833; border-radius: 16px; padding: 28px; }
+.label { margin-top: 16px; color: #b9b2a3; font-size: 0.85rem; }
+.seq { font-size: 4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.time { font-family: ui-monospace, Menlo, monospace; font-size: 1.1rem; }
+.status { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 0.85rem; background: #444; }
+.status-connected { background: #2e7d4f; }
+.status-reconnecting, .status-connecting { background: #9a7a1e; }
+.status-disconnected { background: #8b2f2f; }
