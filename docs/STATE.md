@@ -13,7 +13,7 @@
 - 不用 OpenMausBot enterprise/、商標、吉祥物。
 - 第三方套件依 docs/DEPENDENCIES.md 白名單；新增要先提議。
 
-## Phase 0：骨架與安全封存（進行中）
+## Phase 0：骨架與安全封存（完成，commit 74e3c1b）
 - 2026-12-09 22:15 任務單 P0 開立，派寫入者。
 - 已知：本機 .NET SDK 10.0.301（Homebrew），Editkin.app 在 /Applications。
 - v1 封存點：6845827（v0.26.1-agy-1.5.9）→ 分支 v1-legacy、tag v1.0-legacy-final（本機）。
@@ -23,4 +23,15 @@
 - 已知事項：`dotnet run` 視窗模式用固定埠 5248（launchSettings），被佔用時改用 `--no-launch-profile`。
 - 注意：前端沒有 npm test（白名單不含測試框架），驗收用 `npm run build`（tsc 型別檢查 + vite build）。
 
-## Phase 1～4：未開始
+## 董事長決定（2026-12-09 22:57）
+1. 舊版封存點維持 6845827（v1-legacy、v1.0-legacy-final）。
+2. v2 換成主線的方式，到 Phase 4 再決定。
+3. IT 每晚備份帶上 v2-csharp-studio，推到私人備份庫；由 CEO 馬斯克交給 IT 工程師處理，VBear 專案的 bot 不自行 push。
+4. Phase 1 先生 8 張小黑熊（B01–B08），畫風定了再生其餘 8 張；生圖用董事長瀏覽器，由 CEO 馬斯克安排（Google Flow 登入目前過期）。
+5. 白名單以外的套件（如 Tailwind、MCP SDK）到時逐一提案，附授權、最近更新、維護者、安裝時會執行什麼，交 CEO 馬斯克轉董事長。
+6. Editkin（含 GPL 的 FFmpeg）只透過外部 MCP 呼叫，不放程式碼進 VBear。
+
+## Phase 1：進行中（P1-a：埠修正）
+- 2026-12-09 任務單 P1-a：寫入董事長決定；修 5248 埠被佔用時的啟動行為。
+
+## Phase 2～4：未開始
