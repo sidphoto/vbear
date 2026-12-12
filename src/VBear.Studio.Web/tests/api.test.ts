@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { moveObject, type FetchLike } from "../src/studio/api.ts";
+import { editkinLampText, loadEditkin, moveObject, type FetchLike } from "../src/studio/api.ts";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -101,4 +101,48 @@ test("HUD: a failed read gives three unknown cells; a value without a source sti
   assert.equal(ok.failed, false);
   assert.deepEqual(hudCellText(ok.metrics[0]), { value: "3/5", note: "來源：ledger", known: true });
   assert.equal(hudCellText({ id: "x", label: "x", value: "9", source: null, asOf: null }).value, "未知");
+});
+
+const editkinBody = (over: object = {}) => ({
+  status: "ready", version: "0.30.0", missingTools: [], toolCount: 11, reason: "ok", checkedAt: "2026-12-12T00:00:00Z", ...over,
+});
+
+test("editkin: the four server answers each map to their own lamp", async () => {
+  const cases: [string, object, string, string][] = [
+    ["ready", {}, "就緒", "ok"],
+    ["outdated", { missingTools: ["render", "seal"] }, "版本過舊", "warn"],
+    ["notInstalled", { version: null }, "未安裝", "off"],
+    ["unknown", { version: null, reason: "尚未產生 Agent 啟動資料。" }, "未知", "unknown"],
+  ];
+  for (const [status, over, label, tone] of cases) {
+    const s = await loadEditkin(async () => json(200, editkinBody({ status, ...over })));
+    const lamp = editkinLampText(s);
+    assert.equal(lamp.label, label, status);
+    assert.equal(lamp.tone, tone, status);
+  }
+});
+
+test("editkin: an outdated lamp names the missing tools", async () => {
+  const s = await loadEditkin(async () => json(200, editkinBody({ status: "outdated", missingTools: ["render", "seal"] })));
+  assert.match(editkinLampText(s).detail, /render、seal/);
+});
+
+test("editkin: a failed read, a bad status and a network error are all 「未知」, never green", async () => {
+  const bad: FetchLike[] = [
+    async () => json(500, { error: "x" }),
+    async () => json(200, { status: "fine" }),
+    async () => new Response("not json", { status: 200 }),
+    async () => { throw new TypeError("offline"); },
+  ];
+  for (const f of bad) {
+    const s = await loadEditkin(f);
+    assert.equal(s.status, "unknown");
+    assert.equal(editkinLampText(s).label, "未知");
+  }
+});
+
+test("editkin: refresh adds the query", async () => {
+  let url = "";
+  await loadEditkin(async (u) => ((url = u), json(200, editkinBody())), true);
+  assert.equal(url, "/api/integrations/editkin?refresh=1");
 });

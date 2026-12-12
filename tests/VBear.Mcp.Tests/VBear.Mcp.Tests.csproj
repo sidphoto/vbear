@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\VBear.Mcp\VBear.Mcp.csproj" />
+    <!-- Not referenced for its types: building it puts VBear.Mcp.FakeServer.dll next to the tests, which launch it as a child process. -->
+    <ProjectReference Include="..\VBear.Mcp.FakeServer\VBear.Mcp.FakeServer.csproj" />
   </ItemGroup>
 
 </Project>

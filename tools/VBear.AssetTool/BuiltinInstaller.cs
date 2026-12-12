@@ -20,6 +20,9 @@ public sealed class InstalledFile
     public required string Raw { get; init; }
     public required string RawSha256 { get; init; }
     public required string Background { get; init; }
+    /// <summary>The thresholds this file was keyed with (a per-file override shows here even when it differs from <c>parameters</c>).</summary>
+    public double Low { get; init; }
+    public double High { get; init; }
     public required string Keyed { get; init; }
     public required string KeyedSha256 { get; init; }
     public int Width { get; init; }
@@ -96,6 +99,7 @@ public static class BuiltinInstaller
                 Raw = "raw/" + entry.Id + ".png",
                 RawSha256 = Hex(SHA256.HashData(rawBytes)),
                 Background = result.Stats.BackgroundHex,
+                Low = opts.LowThreshold, High = opts.HighThreshold,
                 Keyed = "keyed/" + entry.Id + ".png",
                 KeyedSha256 = Hex(SHA256.HashData(bytes)),
                 Width = image.Width, Height = image.Height, Bytes = bytes.Length, Downscaled = scaled,

@@ -38,6 +38,8 @@ public sealed class StudioFixture : IDisposable
                 ["Studio:AssetsRoot"] = AssetsRoot,
                 ["Studio:HeartbeatIntervalMs"] = "60000",
                 ["Studio:WanderEnabled"] = "false",      // tests that need the wandering switch it on themselves
+                // Never look at (or start) the real Editkin from a test.
+                ["Studio:Editkin:AppPath"] = Path.Combine(Home, "no-such-editkin.app"),
             }.Concat(settings ?? new Dictionary<string, string?>()).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value)));
             if (services is not null) b.ConfigureServices(services);
         });

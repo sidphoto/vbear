@@ -74,6 +74,17 @@
 - P1-d 審查四項建議已併入，各有測試：(a) `WaypointGraph.ByDistanceThenId` 先把距離固定 6 位小數再比，距離相同才比 Id（具遞移性）；(b) `CustomAssetStore.Resolve` 先檢查 `assets/custom` 與其上層 `assets` 不是連結／reparse point；(c) 上傳端點明確設定 `MaxRequestBodySize`，分塊（chunked）超過 10 MB 一律 413；(d) `BearStateMachine` 保存目前 anchorId／path，`Snapshot()` 與 REST 的 bears 快照都帶出，中途連線的視窗可直接畫在路線上（P1-d 註記 (2) 已解決）。
 - 誠實註記：(1) B02 去背後邊緣仍有約 1 px 的淺灰邊與少數綠色小點，放大才看得到，沒有藍／綠光暈；(2) (c) 的測試在改程式前就通過（原本行為已是 413），測試用來固定行為、防止退步，並非先紅後綠；(3) 小熊在整窗截圖裡比桌子小（站姿約桌高一半多），這是圖本身比例，沒有縮放調整；(4) 編輯模式沒有重拍整窗圖（P1-f 沒改編輯模式）；(5) 走路中途畫格沒有重拍（P1-d 的 p1d-walk-*.png 是佔位圖版本）。
 
+### P2-a 實作結果（2026-12-12，審查員第 1 輪 PASS）
+- `VBear.Mcp`：`EditkinLocator`（唯讀：列 bundle、`plutil` 讀版本、讀 agent 合約 JSON）、`IMcpClient`＋`StdioMcpClient`（BCL only，initialize／tools/list／tools/call，逾時，乾淨環境，整個程序樹 kill，結束時回收子程序）、`EditkinPreflight`（Ready／Outdated／NotInstalled／Unknown）＋`EditkinStatusCache`（60 秒）。細節與實機盤點見 `docs/EDITKIN-INTEGRATION.md`。
+- `GET /api/integrations/editkin[?refresh=1]`：非 loopback 的 `Origin` 回 403；前端剪輯工位上方有燈號，Unknown 顯示「未知」。
+- 測試：假 MCP 伺服器（`tests/VBear.Mcp.FakeServer`）契約測試涵蓋正常／缺工具／逾時／子程序崩潰；`dotnet test` 335 全過（Core 77、Mcp 39、AssetTool 58、Data 52、Host 109），`npm test` 42 全過，`npm run build` 成功。
+- 實機唯讀探測（headless Host、暫存 VBEAR2_HOME、真實 /Applications/Editkin.app）：`status: unknown`、`version: 0.30.0`，原因＝Editkin 尚未產生 `agent-runtime-v3` 啟動資料。Editkin 的支援資料夾探測前後檔案清單與 mtime 一致。
+- 截圖：`docs/evidence/p2a-lamp-unknown.png`（整窗，剪輯工位上方「剪輯軟體 未知」）。
+- SDK 提案：`docs/proposals/MCP-SDK.md`（未核准、未安裝）。
+- 併入 P1-f 審查兩項建議：(a) ARCHITECTURE.md 的 bears snapshot 補 `anchorId`、`path`；(b) `keyed/report.json` 每個檔案記錄實際使用的 `low`／`high`（B02 為 high=300），PNG 雜湊不變，有測試。
+- 未驗證：經官方 launcher 的 `tools/list`（本機無啟動資料）；state root 預設路徑為推論；沒有做過任何 `tools/call`。探索性直接執行 bundled `node mcp.mjs`（HOME／TMPDIR 指到暫存）回報 16 個工具、含全部 11 個必要工具，但那不是官方路徑，產品沒有採用，是否當備援待負責人決定。
+- 決定（2026-12-12，負責人）：**不採用**直接執行 Editkin 自帶 node 的 `mcp.mjs` 當備援；官方啟動資料不在時維持 `unknown`（fail-closed）。
+
 ### 2026-12-12 首次 push 前的歷史去個資（董事長以卡片核准，只推 `v2-csharp-studio` 一次）
 - 原因：docs/INVENTORY-P0.md 第 13～15 行含本機絕對路徑（家目錄下的帳號名），推上公開倉庫前改成 `~/` 開頭：`~/.local/bin/node`、`~/.local/bin/npm`、`~/.hermes/node/bin/pnpm`。其他內容一律不變。
 - 做法：從根 commit 起用 `git filter-branch --index-filter` 只改這個檔案的這三行；改寫前後 tree 比對（`git diff backup/pre-scrub-20261212 HEAD --stat`）只有這個檔案、3 行。
@@ -103,8 +114,8 @@
 | P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 2026-12-12 審查員第 1 輪 PASS |
 | P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 2026-12-12 審查員第 1 輪 PASS |
 | P1-f | B01～B08 真圖替換佔位圖（去背、入庫、整窗截圖）；併入 P1-d 審查的四項非必修建議 | 2026-12-12 審查員第 1 輪 PASS |
-| P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 2026-12-12 派工 |
-| P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 待開 |
+| P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 2026-12-12 審查員第 1 輪 PASS |
+| P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 2026-12-12 派工 |
 
 ## Phase 2～4：未開始
 

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using VBear.Core.Bears;
 using VBear.Core.Studio;
 using VBear.Data.Studio;
+using VBear.Mcp;
 
 namespace VBear.Host;
 
@@ -42,6 +43,18 @@ public static partial class StudioEndpoints
 
             await notifier.LayoutChangedAsync(result.Layout!);
             return Results.Ok(result.Layout);
+        });
+
+        // What the installed Editkin can do right now: ready / outdated (missing tools) / not installed / unknown.
+        // Read-only. The answer is cached for a minute; ?refresh=1 asks again. A page from another origin gets 403,
+        // so a web page cannot make this machine start Editkin's server.
+        app.MapGet("/api/integrations/editkin", async (HttpRequest request, EditkinStatusCache cache, CancellationToken ct) =>
+        {
+            if (request.Headers.Origin.Count > 0
+                && !(Uri.TryCreate(request.Headers.Origin.ToString(), UriKind.Absolute, out var origin) && LoopbackNames.Contains(origin.Host)))
+                return Error(403, "只接受本機視窗的請求。");
+            var refresh = request.Query["refresh"].ToString() is "1" or "true";
+            return Results.Ok(await cache.GetAsync(refresh, ct));
         });
 
         app.MapGet("/api/studio/hud", (HudProvider hud) => Results.Ok(hud.Snapshot()));

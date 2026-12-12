@@ -113,6 +113,19 @@ export interface HudSnapshot {
   metrics: HudMetric[];
 }
 
+/** GET /api/integrations/editkin. `unknown` means the probe could not finish; the UI says 「未知」, never a guess. */
+export type EditkinStatus = "ready" | "outdated" | "notInstalled" | "unknown";
+
+export interface EditkinState {
+  status: EditkinStatus;
+  version: string | null;
+  missingTools: string[];
+  toolCount: number | null;
+  /** One plain zh-TW sentence from the server (no paths, no server output). */
+  reason: string;
+  checkedAt: string;
+}
+
 /** Valid `behavior` values for POST /api/studio/custom-objects ("none" makes a decoration). */
 export const UPLOAD_BEHAVIORS: { value: AnchorBehavior; label: string }[] = [
   { value: "coffee", label: "咖啡機（小熊會來喝咖啡）" },

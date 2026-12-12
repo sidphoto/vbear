@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { assetUrl, type StudioLayout, type StudioObject } from "./../contracts";
 import { moveObject } from "./api";
+import { EditkinLamp } from "./EditkinLamp";
 import { BEAR_CELLS, blockedBy, bubbleFor, dragTarget, fitsInGrid, placeBear } from "./placement";
 import type { BearView } from "./state";
 
@@ -196,6 +197,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
             >
               <img src={assetUrl(o.assetId)} alt={o.name} draggable={false} />
               {editMode && <span className="object-tag">{o.name}</span>}
+              {o.kind === "workstation" && o.assignedBotId === "editor-bear" && !editMode && <EditkinLamp />}
             </div>
           );
         })}

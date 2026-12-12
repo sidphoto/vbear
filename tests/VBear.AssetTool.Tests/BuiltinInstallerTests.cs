@@ -40,6 +40,23 @@ public sealed class BuiltinInstallerTests : IDisposable
     }
 
     [Fact]
+    public void ReportRecordsEachFilesOwnThresholdsIncludingAnOverride()
+    {
+        MakeRaw("B01", KeyingOptions.DefaultBackground);
+        MakeRaw("B02", new Rgb(12, 250, 4));
+
+        var result = BuiltinInstaller.Install(_root, [new("B01", "#0047BB"), new("B02", "auto", 300)], new KeyingOptions());
+
+        Assert.Equal(140, result.Files[0].High);
+        Assert.Equal(300, result.Files[1].High);
+        Assert.Equal(new KeyingOptions().LowThreshold, result.Files[1].Low);
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(_root, "keyed", "report.json")));
+        var files = doc.RootElement.GetProperty("files");
+        Assert.Equal(140, files[0].GetProperty("high").GetDouble());
+        Assert.Equal(300, files[1].GetProperty("high").GetDouble());
+    }
+
+    [Fact]
     public void RefusesAKeyedFolderThatPointsAtRaw()
     {
         MakeRaw("B01", KeyingOptions.DefaultBackground);

@@ -7,6 +7,7 @@ using VBear.Core;
 using VBear.Core.Bears;
 using VBear.Data;
 using VBear.Data.Studio;
+using VBear.Mcp;
 
 namespace VBear.Host;
 
@@ -54,6 +55,29 @@ public static class StudioApp
         builder.Services.AddSingleton<StudioNotifier>();
         builder.Services.AddSingleton(sp =>
             new CustomAssetStore(Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable])));
+        // Editkin integration: read-only probe of what the installed Editkin can do. Nothing here starts at boot;
+        // the MCP server is started only when the status endpoint is asked (and then at most once a minute).
+        builder.Services.AddSingleton<IEditkinLocator>(sp =>
+        {
+            var cfg = sp.GetRequiredService<IConfiguration>();
+            var options = new EditkinLocatorOptions { StateRoot = cfg["Studio:Editkin:StateRoot"] };
+            if (!string.IsNullOrWhiteSpace(cfg["Studio:Editkin:AppPath"])) options.AppPath = cfg["Studio:Editkin:AppPath"]!;
+            return new EditkinLocator(options);
+        });
+        builder.Services.AddSingleton<IEditkinPreflight>(sp =>
+        {
+            var cfg = sp.GetRequiredService<IConfiguration>();
+            var home = Vbear2Home.Resolve(cfg[Vbear2Home.EnvironmentVariable]);
+            var options = new EditkinPreflightOptions { ScratchRoot = Path.Combine(home, "probe") };
+            if (double.TryParse(cfg["Studio:Editkin:ProbeTimeoutSeconds"], System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0)
+                options.ProbeTimeout = TimeSpan.FromSeconds(seconds);
+            if (cfg.GetSection("Studio:Editkin:RequiredTools").Get<string[]>() is { Length: > 0 } required)
+                options.RequiredTools = required;
+            return new EditkinPreflight(sp.GetRequiredService<IEditkinLocator>(), (e, o) => new StdioMcpClient(e, o), options,
+                sp.GetRequiredService<TimeProvider>());
+        });
+        builder.Services.AddSingleton(sp =>
+            new EditkinStatusCache(sp.GetRequiredService<IEditkinPreflight>(), sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<ClientVisibility>();
         builder.Services.AddSingleton<HudProvider>();
         builder.Services.AddSingleton(sp =>

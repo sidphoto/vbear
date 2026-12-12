@@ -99,3 +99,11 @@ h1 { margin: 0; font-size: 1.35rem; }
 .upload-panel button:disabled { opacity: 0.6; cursor: wait; }
 .upload-message.error { color: #ffb4b4; }
 .upload-message.ok { color: #7fe3a0; }
+
+/* Editkin lamp on the editor's desk */
+.lamp { position: absolute; left: 50%; top: -4%; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 0.4em; padding: 2px 8px; border-radius: 999px; background: rgba(10, 12, 18, 0.78); font-size: clamp(8px, 1cqw, 13px); line-height: 1.4; white-space: nowrap; pointer-events: auto; }
+.lamp i { width: 0.8em; height: 0.8em; border-radius: 50%; background: #8b93a7; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.lamp-ok i { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+.lamp-warn i { background: #ffd45e; box-shadow: 0 0 6px #ffd45e; }
+.lamp-off i { background: #f87171; }
+.lamp-unknown i { background: #8b93a7; }

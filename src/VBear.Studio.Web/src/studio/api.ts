@@ -1,5 +1,5 @@
 // REST helpers. Pure functions over an injectable fetch so they can be tested without a browser.
-import type { AnchorBehavior, ApiError, BearSummary, HudMetric, HudSnapshot, StudioLayout } from "./../contracts";
+import type { AnchorBehavior, ApiError, BearSummary, EditkinState, HudMetric, HudSnapshot, StudioLayout } from "./../contracts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -131,4 +131,53 @@ const FALLBACK_HUD: HudMetric[] = [
 export function hudCellText(m: HudMetric): { value: string; note: string; known: boolean } {
   if (m.value && m.source) return { value: m.value, note: `來源：${m.source}`, known: true };
   return { value: "未知", note: "尚無資料來源", known: false };
+}
+
+const EDITKIN_STATUSES = ["ready", "outdated", "notInstalled", "unknown"];
+
+/** GET /api/integrations/editkin. Never throws: anything that cannot be read becomes `unknown` with a reason. */
+export async function loadEditkin(
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+  refresh = false,
+): Promise<EditkinState> {
+  const unknown = (reason: string): EditkinState => ({
+    status: "unknown",
+    version: null,
+    missingTools: [],
+    toolCount: null,
+    reason,
+    checkedAt: new Date().toISOString(),
+  });
+  try {
+    const res = await fetchImpl(`/api/integrations/editkin${refresh ? "?refresh=1" : ""}`);
+    if (!res.ok) return unknown("讀不到剪輯軟體的狀態。");
+    const body = (await res.json()) as Partial<EditkinState>;
+    if (typeof body.status !== "string" || !EDITKIN_STATUSES.includes(body.status)) return unknown("剪輯軟體狀態的回應看不懂。");
+    return {
+      status: body.status as EditkinState["status"],
+      version: body.version ?? null,
+      missingTools: Array.isArray(body.missingTools) ? body.missingTools : [],
+      toolCount: body.toolCount ?? null,
+      reason: typeof body.reason === "string" ? body.reason : "",
+      checkedAt: typeof body.checkedAt === "string" ? body.checkedAt : new Date().toISOString(),
+    };
+  } catch {
+    return unknown("連不上辦公室服務，不知道剪輯軟體的狀態。");
+  }
+}
+
+export type LampTone = "ok" | "warn" | "off" | "unknown";
+
+/** What the lamp on the editor's desk shows. Unknown is 「未知」, not red and not green. */
+export function editkinLampText(s: EditkinState): { label: string; tone: LampTone; detail: string } {
+  switch (s.status) {
+    case "ready":
+      return { label: "就緒", tone: "ok", detail: s.version ? `Editkin ${s.version}` : "Editkin" };
+    case "outdated":
+      return { label: "版本過舊", tone: "warn", detail: s.missingTools.length ? `缺少：${s.missingTools.join("、")}` : s.reason };
+    case "notInstalled":
+      return { label: "未安裝", tone: "off", detail: s.reason || "這台電腦沒有 Editkin" };
+    default:
+      return { label: "未知", tone: "unknown", detail: s.reason || "尚未能確認" };
+  }
 }
