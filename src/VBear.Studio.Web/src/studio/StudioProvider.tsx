@@ -5,10 +5,12 @@ import {
   HubMethods,
   type BearStateChanged,
   type Heartbeat,
+  type JobView,
   type LayoutChanged,
   type StudioLayout,
 } from "./../contracts";
-import { loadStudio } from "./api";
+import { loadJobs, loadStudio } from "./api";
+import { applyJob, applyJobsSnapshot, EDITOR_BEAR_ID } from "./jobs";
 import {
   applyBearEvent,
   applyBearsSnapshot,
@@ -26,6 +28,10 @@ export interface StudioContextValue {
   bears: BearView[] | null;
   layout: StudioLayout | null;
   error: string | null;
+  /** Jobs of the editor bear, newest first (pushed by the server; a full read after connecting and reconnecting). */
+  jobs: JobView[];
+  /** Take a job the server just returned (an upload's answer), unless we already have a newer copy. */
+  acceptJob: (job: JobView) => void;
   /** Take a layout the server just returned (for example after a move), unless ours is already newer. */
   acceptLayout: (layout: StudioLayout) => void;
 }
@@ -42,6 +48,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [model, setModel] = useState(emptyBearsModel);
   const [layout, setLayout] = useState<StudioLayout | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<JobView[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -58,6 +65,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setModel((m) => applyBearEvent(m, c, t));
       setNow(t);
     });
+    connection.on(HubEvents.jobChanged, (j: JobView) => {
+      if (!disposed) setJobs((prev) => applyJob(prev, j));
+    });
     connection.on(HubEvents.layoutChanged, (e: LayoutChanged) => {
       if (!disposed) setLayout((prev) => newerLayout(prev, e.layout));
     });
@@ -73,6 +83,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (!disposed) setError(`讀不到辦公室資料（${e instanceof Error ? e.message : String(e)}）`);
       }
+    }
+
+    async function loadJobList() {
+      const list = await loadJobs(EDITOR_BEAR_ID);
+      if (!disposed && list) setJobs((prev) => applyJobsSnapshot(prev, list));
     }
 
     // Tell the server whether this page is on screen, so it can slow its timers when nobody is looking.
@@ -92,6 +107,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setStatus("connected");
       reportVisibility();
       void load();
+      void loadJobList();
     });
     connection.onclose(() => {
       if (!disposed) setStatus("disconnected");
@@ -107,7 +123,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         if (!disposed) setStatus("disconnected");
       })
-      .then(load);
+      .then(load)
+      .then(loadJobList);
 
     return () => {
       disposed = true;
@@ -124,11 +141,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [model.ackUntil, now]);
 
+  const acceptJob = useCallback((job: JobView) => setJobs((prev) => applyJob(prev, job)), []);
   const acceptLayout = useCallback((next: StudioLayout) => setLayout((prev) => newerLayout(prev, next)), []);
   const bears = useMemo(() => bearViews(model, now), [model, now]);
   const value = useMemo(
-    () => ({ beat, status, bears, layout, error, acceptLayout }),
-    [beat, status, bears, layout, error, acceptLayout],
+    () => ({ beat, status, bears, layout, error, jobs, acceptJob, acceptLayout }),
+    [beat, status, bears, layout, error, jobs, acceptJob, acceptLayout],
   );
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
 }

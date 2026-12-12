@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Hud } from "./studio/Hud";
 import { OfficeCanvas, BEAR_STATE_LABEL } from "./studio/OfficeCanvas";
 import { UploadPanel } from "./studio/UploadPanel";
+import { feedBear } from "./studio/api";
+import { EDITOR_BEAR_ID } from "./studio/jobs";
+import { Workbench } from "./studio/Workbench";
 import { useHeartbeat, type ConnectionStatus } from "./useHeartbeat";
 import { useStudio } from "./useStudio";
 
@@ -14,7 +17,45 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
 
 export function App() {
   const { beat, status } = useHeartbeat();
-  const { bears, layout, error, acceptLayout } = useStudio();
+  const { bears, layout, error, jobs, acceptJob, acceptLayout } = useStudio();
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [feedMessage, setFeedMessage] = useState<{ tone: "info" | "error"; text: string } | null>(null);
+  const [feeding, setFeeding] = useState(false);
+
+  // A file dropped outside the editor desk would make the window navigate to it; swallow those drops.
+  useEffect(() => {
+    const stop = (e: DragEvent) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+    };
+    window.addEventListener("dragover", stop);
+    window.addEventListener("drop", stop);
+    return () => {
+      window.removeEventListener("dragover", stop);
+      window.removeEventListener("drop", stop);
+    };
+  }, []);
+
+  const feed = useCallback(
+    async (file: File) => {
+      if (feeding) {
+        setFeedMessage({ tone: "error", text: "上一支影片還在送出，請等它送完再拖下一支。" });
+        return;
+      }
+      setFeeding(true);
+      setFeedMessage({ tone: "info", text: `正在送出「${file.name}」…` });
+      const r = await feedBear(EDITOR_BEAR_ID, file);
+      setFeeding(false);
+      if (r.ok) {
+        acceptJob(r.job);
+        setFeedMessage(null);
+      } else {
+        setFeedMessage({ tone: "error", text: r.message });
+      }
+    },
+    [feeding, acceptJob],
+  );
+  const closeWorkbench = useCallback(() => setWorkbenchOpen(false), []);
+  const editorName = bears?.find((b) => b.id === EDITOR_BEAR_ID)?.name ?? "剪輯熊";
   const [editMode, setEditMode] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
 
@@ -57,9 +98,23 @@ export function App() {
       )}
       {editMode && !moveError && <p className="banner hint">編輯模式：拖曳物件到新的格子，放開後就會儲存。工位和互動點不能互相重疊。</p>}
       {editMode && <UploadPanel onLayout={acceptLayout} />}
+      {!workbenchOpen && feedMessage && (
+        <p className={`banner ${feedMessage.tone === "error" ? "error" : "hint"}`} role={feedMessage.tone === "error" ? "alert" : "status"} data-testid="feed-banner">
+          {feedMessage.text}
+        </p>
+      )}
 
       {layout && bears ? (
-        <OfficeCanvas layout={layout} bears={bears} editMode={editMode} onLayout={acceptLayout} onError={setMoveError} />
+        <OfficeCanvas
+          layout={layout}
+          bears={bears}
+          editMode={editMode}
+          onLayout={acceptLayout}
+          onError={setMoveError}
+          jobs={jobs}
+          onFeed={(f) => void feed(f)}
+          onOpenWorkbench={() => setWorkbenchOpen(true)}
+        />
       ) : (
         !error && <p className="muted">讀取辦公室中…</p>
       )}
@@ -75,6 +130,16 @@ export function App() {
           {layout ? `${layout.columns}×${layout.rows} 格 · 第 ${layout.revision} 版` : "佈局未知"}
         </span>
       </footer>
+      {workbenchOpen && (
+        <Workbench
+          bearId={EDITOR_BEAR_ID}
+          bearName={editorName}
+          jobs={jobs}
+          onPickFile={(f) => void feed(f)}
+          feedMessage={feedMessage}
+          onClose={closeWorkbench}
+        />
+      )}
     </main>
   );
 }

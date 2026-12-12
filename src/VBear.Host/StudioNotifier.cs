@@ -12,4 +12,7 @@ public sealed class StudioNotifier(IHubContext<StudioHub> hub)
 
     public Task BearStateChangedAsync(BearStateChanged change, CancellationToken ct = default) =>
         hub.Clients.All.SendAsync(StudioHub.BearStateChangedEvent, change, ct);
+
+    public Task JobChangedAsync(JobView job, CancellationToken ct = default) =>
+        hub.Clients.All.SendAsync(StudioHub.JobChangedEvent, job, ct);
 }

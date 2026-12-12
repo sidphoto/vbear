@@ -17,6 +17,9 @@ public sealed class StdioMcpClient : IMcpClient
     private const int MaxToolPages = 50;
     private const int StderrTailBytes = 4096;
 
+    /// <summary>One shared <c>{}</c> for calls without arguments. A JsonElement from a parsed document is only valid while the document lives, so this one is never disposed.</summary>
+    private static readonly JsonElement EmptyObject = JsonSerializer.SerializeToElement(new { });
+
     private readonly McpEndpoint _endpoint;
     private readonly McpClientOptions _options;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
@@ -101,7 +104,7 @@ public sealed class StdioMcpClient : IMcpClient
     {
         EnsureInitialized();
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        var result = await RequestAsync("tools/call", new { name, arguments = arguments ?? JsonDocument.Parse("{}").RootElement }, cancellationToken)
+        var result = await RequestAsync("tools/call", new { name, arguments = arguments ?? EmptyObject }, cancellationToken)
             .ConfigureAwait(false);
 
         var isError = result.TryGetProperty("isError", out var e) && e.ValueKind == JsonValueKind.True;

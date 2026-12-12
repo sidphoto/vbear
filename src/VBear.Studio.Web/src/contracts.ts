@@ -69,6 +69,7 @@ export const HubEvents = {
   heartbeat: "Heartbeat",
   layoutChanged: "LayoutChanged",
   bearStateChanged: "BearStateChanged",
+  jobChanged: "JobChanged",
 } as const;
 
 export interface Heartbeat {
@@ -124,6 +125,30 @@ export interface EditkinState {
   /** One plain zh-TW sentence from the server (no paths, no server output). */
   reason: string;
   checkedAt: string;
+}
+
+// ---- Jobs: feeding a video to a bear (GET/POST /api/jobs, SignalR JobChanged) ----
+
+export type JobStatus = "queued" | "running" | "waitingReview" | "delivered" | "failed";
+
+export interface JobArtifact {
+  name: string;
+  contentType: string;
+  bytes: number;
+  /** Same-origin URL a <video> can play (Range supported). Only artifacts the server registered are listed. */
+  url: string;
+}
+
+export interface JobView {
+  id: string;
+  bearId: string;
+  /** The upload's own file name. Shown as text only. */
+  originalName: string;
+  status: JobStatus;
+  createdAt: string;
+  updatedAt: string;
+  error: string | null;
+  artifacts: JobArtifact[];
 }
 
 /** Valid `behavior` values for POST /api/studio/custom-objects ("none" makes a decoration). */

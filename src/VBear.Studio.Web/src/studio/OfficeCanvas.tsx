@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { assetUrl, type StudioLayout, type StudioObject } from "./../contracts";
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { assetUrl, type JobView, type StudioLayout, type StudioObject } from "./../contracts";
 import { moveObject } from "./api";
 import { EditkinLamp } from "./EditkinLamp";
+import { dragHasFiles, EDITOR_BEAR_ID, jobStatusText, latestJob } from "./jobs";
 import { BEAR_CELLS, blockedBy, bubbleFor, dragTarget, fitsInGrid, placeBear } from "./placement";
 import type { BearView } from "./state";
 
@@ -22,6 +23,12 @@ interface Props {
   editMode: boolean;
   onLayout: (layout: StudioLayout) => void;
   onError: (message: string | null) => void;
+  /** Jobs of the editor bear; the newest one is summarised on its desk. */
+  jobs: JobView[];
+  /** A video was dropped on the editor bear's desk. */
+  onFeed: (file: File) => void;
+  /** The editor bear or its desk was clicked. */
+  onOpenWorkbench: () => void;
 }
 
 interface Drag {
@@ -58,7 +65,7 @@ function useFrameClock(active: boolean): number {
  * The office floor: a columns×rows grid drawn with percentages, so it scales with the window and keeps its proportions.
  * In edit mode objects can be dragged onto another cell; the server has the last word and a refusal puts the object back.
  */
-export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Props) {
+export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs, onFeed, onOpenWorkbench }: Props) {
   const floorRef = useRef<HTMLDivElement>(null);
   const [drag, setDragState] = useState<Drag | null>(null);
   // The ref is what the pointer handlers read, so a release always sees the latest move even before React re-renders.
@@ -88,6 +95,45 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
   const blocker = dropCell && dragged ? blockedBy(layout, dragged, dropCell.gridX, dropCell.gridY) : undefined;
   const dropOk = dropCell && dragged ? fitsInGrid(dropCell.gridX, dropCell.gridY, dragged, layout) && !blocker : false;
   const clock = useFrameClock(bears.some(isWalking));
+  /** True while a file is held over the editor bear's desk. */
+  const [dropActive, setDropActive] = useState(false);
+  const editorJob = latestJob(jobs, EDITOR_BEAR_ID);
+
+  /** Only the editor bear's desk and the bear itself take files; everything else lets the page ignore the drop. */
+  const dropProps = (accepts: boolean) =>
+    accepts && !editMode
+      ? {
+          onDragEnter: (e: ReactDragEvent) => {
+            if (!dragHasFiles(e.dataTransfer?.types)) return;
+            e.preventDefault();
+            setDropActive(true);
+          },
+          onDragOver: (e: ReactDragEvent) => {
+            if (!dragHasFiles(e.dataTransfer?.types)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            setDropActive(true);
+          },
+          onDragLeave: (e: ReactDragEvent) => {
+            // Moving between the desk and the bear fires a leave for the one we left; only clear when truly outside.
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropActive(false);
+          },
+          onDrop: (e: ReactDragEvent) => {
+            if (!dragHasFiles(e.dataTransfer?.types)) return;
+            e.preventDefault();
+            setDropActive(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) onFeed(file);
+          },
+        }
+      : {};
+
+  const openOnKey = (e: ReactKeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onOpenWorkbench();
+    }
+  };
 
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>, obj: StudioObject) {
     if (!editMode || e.button !== 0 || pending[obj.id]) return;
@@ -172,10 +218,12 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
           const at = pending[o.id] ?? o;
           const isDragging = drag?.id === o.id;
           const cellW = drag ? drag.cellPx : 0;
+          const isEditorDesk = o.kind === "workstation" && o.assignedBotId === EDITOR_BEAR_ID;
+          const jobLine = isEditorDesk && !editMode && editorJob ? jobStatusText(editorJob.status) : null;
           return (
             <div
               key={o.id}
-              className={`object kind-${o.kind}${isDragging ? " dragging" : ""}${pending[o.id] ? " saving" : ""}`}
+              className={`object kind-${o.kind}${isDragging ? " dragging" : ""}${pending[o.id] ? " saving" : ""}${isEditorDesk && dropActive ? " drop-active" : ""}`}
               style={{
                 left: pct(at.gridX, layout.columns),
                 top: pct(at.gridY, layout.rows),
@@ -193,11 +241,18 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
               onPointerMove={onPointerMove}
               onPointerUp={(e) => void finish(e, false)}
               onPointerCancel={(e) => void finish(e, true)}
-              title={editMode ? `拖曳「${o.name}」到新位置` : o.name}
+              title={editMode ? `拖曳「${o.name}」到新位置` : isEditorDesk ? `${o.name}：把 .mp4 或 .mov 拖到這裡` : o.name}
+              {...dropProps(isEditorDesk)}
             >
               <img src={assetUrl(o.assetId)} alt={o.name} draggable={false} />
               {editMode && <span className="object-tag">{o.name}</span>}
-              {o.kind === "workstation" && o.assignedBotId === "editor-bear" && !editMode && <EditkinLamp />}
+              {isEditorDesk && !editMode && <EditkinLamp />}
+              {isEditorDesk && !editMode && dropActive && <div className="drop-hint" data-testid="drop-hint">放開就交給剪輯熊</div>}
+              {jobLine && editorJob && (
+                <div className={`desk-job tone-${jobLine.tone}`} data-testid="desk-job" title={editorJob.originalName}>
+                  {jobLine.label} · {editorJob.originalName}
+                </div>
+              )}
             </div>
           );
         })}
@@ -207,10 +262,11 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
           const place = placeBear(layout, b, { nowMs: clock, sinceMs: Number.isNaN(sinceMs) ? clock : sinceMs });
           if (!place) return null;
           const bubble = bubbleFor(b, nameOf);
+          const opensWorkbench = b.id === EDITOR_BEAR_ID && !editMode;
           return (
             <div
               key={b.id}
-              className={`bear state-${b.state}${place.sitting ? " sitting" : " standing"}${place.walking ? " walking" : ""}`}
+              className={`bear state-${b.state}${place.sitting ? " sitting" : " standing"}${place.walking ? " walking" : ""}${opensWorkbench ? " clickable" : ""}`}
               style={{
                 left: pct(place.x, layout.columns),
                 top: pct(place.y, layout.rows),
@@ -221,6 +277,17 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
               data-state={b.state}
               data-pose={place.sitting ? "sitting" : "standing"}
               data-walking={place.walking ? "true" : undefined}
+              {...(opensWorkbench
+                ? {
+                    role: "button",
+                    tabIndex: 0,
+                    "aria-label": `${b.name}：打開剪輯工作台`,
+                    title: `${b.name}：點一下打開剪輯工作台`,
+                    onClick: onOpenWorkbench,
+                    onKeyDown: openOnKey,
+                  }
+                : {})}
+              {...dropProps(opensWorkbench)}
             >
               {bubble && (
                 <div className={`bubble bubble-${bubble.tone}`} data-testid={`bubble-${b.id}`}>

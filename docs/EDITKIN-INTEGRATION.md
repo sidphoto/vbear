@@ -24,7 +24,7 @@ The default state-root path is an **inference** from the bundle id (the usual pe
 | Piece | Where |
 | --- | --- |
 | `EditkinLocator` | `src/VBear.Mcp/EditkinLocator.cs`. Lists the bundle, reads Info.plist through plutil, reads the contract, checks the launcher stays inside the app. Writes nothing. |
-| `IMcpClient`, `StdioMcpClient` | `src/VBear.Mcp/`. Newline-delimited JSON-RPC 2.0, BCL only. `initialize` → `notifications/initialized` → `tools/list` (cursor pages) → `tools/call`. Request timeout, clean child environment (allow-list), whole-process-tree kill, child reaped on dispose. Answers server `ping` and `roots/list`. |
+| `IMcpClient`, `StdioMcpClient` | `src/VBear.Mcp/`. Newline-delimited JSON-RPC 2.0, BCL only. `initialize` → `notifications/initialized` → `tools/list` (cursor pages) → `tools/call`. Request timeout, clean child environment (allow-list), whole-process-tree kill, child reaped on dispose. Answers a server `ping` with `{}`; every other request the server sends gets error `-32601` (method not found). |
 | `EditkinPreflight` | Four results: `ready`, `outdated` (lists missing tools), `notInstalled`, `unknown` (any probe failure; never a guess). |
 | `EditkinStatusCache` | One probe at a time, answer cached 60 s. |
 | `GET /api/integrations/editkin[?refresh=1]` | `src/VBear.Host/StudioEndpoints.cs`. A request carrying a non-loopback `Origin` gets 403, so a web page cannot make this computer start Editkin's server. |

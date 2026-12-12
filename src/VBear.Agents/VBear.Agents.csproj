@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\VBear.Core\VBear.Core.csproj" />
+    <ProjectReference Include="..\VBear.Data\VBear.Data.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

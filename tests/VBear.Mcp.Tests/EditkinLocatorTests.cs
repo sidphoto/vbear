@@ -103,6 +103,59 @@ public sealed class EditkinLocatorTests : IDisposable
     }
 
     [Fact]
+    public void Launcher_that_is_a_symlink_to_a_file_outside_the_app_is_refused()
+    {
+        if (!HasPlutil) return;
+        MakeApp(contractLauncher: "agent-runtime-v3/evil.mjs");
+        var outside = Path.Combine(_root, "outside.mjs");
+        File.WriteAllText(outside, "// somewhere else");
+        File.CreateSymbolicLink(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "evil.mjs"), outside);
+
+        var r = Locator().Locate();
+        Assert.Equal(EditkinLocateStatus.Found, r.Status);
+        Assert.Null(r.Install!.LauncherPath);
+    }
+
+    [Fact]
+    public void Launcher_below_a_symlinked_folder_that_leaves_the_app_is_refused()
+    {
+        if (!HasPlutil) return;
+        MakeApp(contractLauncher: "linked/launcher.mjs");
+        var elsewhere = Path.Combine(_root, "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(elsewhere, "launcher.mjs"), "// somewhere else");
+        Directory.CreateSymbolicLink(Path.Combine(App, "Contents", "Resources", "linked"), elsewhere);
+
+        var r = Locator().Locate();
+        Assert.Equal(EditkinLocateStatus.Found, r.Status);
+        Assert.Null(r.Install!.LauncherPath);
+    }
+
+    [Fact]
+    public void Launcher_symlink_that_stays_inside_the_resources_folder_is_allowed()
+    {
+        if (!HasPlutil) return;
+        MakeApp(contractLauncher: "agent-runtime-v3/alias.mjs");
+        File.CreateSymbolicLink(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "alias.mjs"), "launcher.mjs");
+
+        var r = Locator().Locate();
+        Assert.Equal(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "alias.mjs"), r.Install!.LauncherPath);
+    }
+
+    [Fact]
+    public void RealPath_follows_links_and_gives_up_on_loops()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "real"));
+        File.CreateSymbolicLink(Path.Combine(_root, "link"), Path.Combine(_root, "real"));
+        var real = EditkinLocator.RealPath(Path.Combine(_root, "link"));
+        Assert.Equal(EditkinLocator.RealPath(Path.Combine(_root, "real")), real);
+
+        File.CreateSymbolicLink(Path.Combine(_root, "loopA"), Path.Combine(_root, "loopB"));
+        File.CreateSymbolicLink(Path.Combine(_root, "loopB"), Path.Combine(_root, "loopA"));
+        Assert.Null(EditkinLocator.RealPath(Path.Combine(_root, "loopA")));
+    }
+
+    [Fact]
     public void Missing_contract_or_node_leaves_those_parts_null()
     {
         if (!HasPlutil) return;

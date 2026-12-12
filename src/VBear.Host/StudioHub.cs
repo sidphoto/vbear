@@ -4,8 +4,8 @@ using VBear.Core.Bears;
 namespace VBear.Host;
 
 /// <summary>
-/// SignalR hub at /hubs/studio. Server-to-client events: <c>Heartbeat</c>, <c>LayoutChanged</c> and
-/// <c>BearStateChanged</c> (payloads are documented in docs/ARCHITECTURE.md). A client that connects is sent the
+/// SignalR hub at /hubs/studio. Server-to-client events: <c>Heartbeat</c>, <c>LayoutChanged</c>,
+/// <c>BearStateChanged</c> and <c>JobChanged</c> (payloads are documented in docs/ARCHITECTURE.md). A client that connects is sent the
 /// current <c>BearStateChanged</c> of every bear (FromState null) so it never has to guess the starting state.
 /// The one client-to-server call is <c>ReportVisibility(bool)</c>: whether the page is on screen (assumed visible until told).
 /// </summary>
@@ -15,6 +15,7 @@ public sealed class StudioHub(BearRoster roster, ClientVisibility visibility) : 
     public const string HeartbeatEvent = "Heartbeat";
     public const string LayoutChangedEvent = "LayoutChanged";
     public const string BearStateChangedEvent = "BearStateChanged";
+    public const string JobChangedEvent = "JobChanged";
 
     /// <summary>The client says whether its window is on screen; the server idles its timers when none is.</summary>
     public void ReportVisibility(bool visible) => visibility.Set(Context.ConnectionId, visible);

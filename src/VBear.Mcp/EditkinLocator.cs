@@ -166,6 +166,14 @@ public sealed class EditkinLocator(EditkinLocatorOptions? options = null) : IEdi
             var resources = Path.GetFullPath(Path.Combine(app, "Contents", "Resources")) + Path.DirectorySeparatorChar;
             var full = Path.GetFullPath(Path.Combine(resources, rel));
             if (!full.StartsWith(resources, StringComparison.Ordinal) || !File.Exists(full)) return false;
+            // The text check above only looks at the name. A symlink inside Resources (or a linked folder on the way)
+            // can still lead out of the app, so compare the real locations, as the P1 asset guard does.
+            var realResources = RealPath(resources);
+            var realLauncher = RealPath(full);
+            if (realResources is null || realLauncher is null
+                || !realLauncher.StartsWith(realResources.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || !File.Exists(realLauncher))
+                return false;
             launcher = full;
             stateEnvKey = Text(l, "stateEnvKey");
             if (l.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Array)
@@ -176,6 +184,32 @@ public sealed class EditkinLocator(EditkinLocatorOptions? options = null) : IEdi
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// The path with every link on the way followed (like <c>realpath</c>), or null when a link is broken or the chain
+    /// is suspiciously long (a loop).
+    /// </summary>
+    public static string? RealPath(string path, int depth = 0)
+    {
+        if (depth > 16) return null;
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full) ?? Path.DirectorySeparatorChar.ToString();
+        var current = root;
+        foreach (var segment in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+            if (info.LinkTarget is null) continue;
+            FileSystemInfo? target;
+            try { target = info.ResolveLinkTarget(returnFinalTarget: true); }
+            catch (IOException) { return null; } // a link loop or an unreadable link
+            if (target is null) return null;
+            var resolved = RealPath(target.FullName, depth + 1);
+            if (resolved is null) return null;
+            current = resolved;
+        }
+        return current;
     }
 
     private static string? Text(JsonElement parent, string name) =>

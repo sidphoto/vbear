@@ -74,7 +74,7 @@
 - P1-d 審查四項建議已併入，各有測試：(a) `WaypointGraph.ByDistanceThenId` 先把距離固定 6 位小數再比，距離相同才比 Id（具遞移性）；(b) `CustomAssetStore.Resolve` 先檢查 `assets/custom` 與其上層 `assets` 不是連結／reparse point；(c) 上傳端點明確設定 `MaxRequestBodySize`，分塊（chunked）超過 10 MB 一律 413；(d) `BearStateMachine` 保存目前 anchorId／path，`Snapshot()` 與 REST 的 bears 快照都帶出，中途連線的視窗可直接畫在路線上（P1-d 註記 (2) 已解決）。
 - 誠實註記：(1) B02 去背後邊緣仍有約 1 px 的淺灰邊與少數綠色小點，放大才看得到，沒有藍／綠光暈；(2) (c) 的測試在改程式前就通過（原本行為已是 413），測試用來固定行為、防止退步，並非先紅後綠；(3) 小熊在整窗截圖裡比桌子小（站姿約桌高一半多），這是圖本身比例，沒有縮放調整；(4) 編輯模式沒有重拍整窗圖（P1-f 沒改編輯模式）；(5) 走路中途畫格沒有重拍（P1-d 的 p1d-walk-*.png 是佔位圖版本）。
 
-### P2-a 實作結果（2026-12-12，審查員第 1 輪 PASS）
+### P2-a 實作結果（2026-12-12，審查員第 1 輪 PASS；本機 commit `d56f392`，未 push）
 - `VBear.Mcp`：`EditkinLocator`（唯讀：列 bundle、`plutil` 讀版本、讀 agent 合約 JSON）、`IMcpClient`＋`StdioMcpClient`（BCL only，initialize／tools/list／tools/call，逾時，乾淨環境，整個程序樹 kill，結束時回收子程序）、`EditkinPreflight`（Ready／Outdated／NotInstalled／Unknown）＋`EditkinStatusCache`（60 秒）。細節與實機盤點見 `docs/EDITKIN-INTEGRATION.md`。
 - `GET /api/integrations/editkin[?refresh=1]`：非 loopback 的 `Origin` 回 403；前端剪輯工位上方有燈號，Unknown 顯示「未知」。
 - 測試：假 MCP 伺服器（`tests/VBear.Mcp.FakeServer`）契約測試涵蓋正常／缺工具／逾時／子程序崩潰；`dotnet test` 335 全過（Core 77、Mcp 39、AssetTool 58、Data 52、Host 109），`npm test` 42 全過，`npm run build` 成功。
@@ -84,6 +84,16 @@
 - 併入 P1-f 審查兩項建議：(a) ARCHITECTURE.md 的 bears snapshot 補 `anchorId`、`path`；(b) `keyed/report.json` 每個檔案記錄實際使用的 `low`／`high`（B02 為 high=300），PNG 雜湊不變，有測試。
 - 未驗證：經官方 launcher 的 `tools/list`（本機無啟動資料）；state root 預設路徑為推論；沒有做過任何 `tools/call`。探索性直接執行 bundled `node mcp.mjs`（HOME／TMPDIR 指到暫存）回報 16 個工具、含全部 11 個必要工具，但那不是官方路徑，產品沒有採用，是否當備援待負責人決定。
 - 決定（2026-12-12，負責人）：**不採用**直接執行 Editkin 自帶 node 的 `mcp.mjs` 當備援；官方啟動資料不在時維持 `unknown`（fail-closed）。
+
+### P2-b 實作結果（2026-12-12 審查員第 1 輪 PASS，request dc32ae33，無必修；本機 commit，未 push）
+- 目標：丟影片給剪輯熊 → 熊轉 Working → 完成轉 WaitingReview 並跳「! 完成」→ 點熊開工作台看預覽。整條先用假執行器跑通，不碰真 AI、不花錢。
+- 後端：`VBear.Core/Jobs`（`Job`、`Artifact`、`JobRules` 狀態轉移 Queued→Running→WaitingReview→Delivered，Running 可轉 Failed，WaitingReview 可重跑；Delivered／Failed 為終點）；`VBear.Data/Jobs`（`JobStore` 純 JSON 檔放 `$VBEAR2_HOME/jobs/<id>/`、原子寫入；`VideoSniffer` 檢查 magic bytes）；`VBear.Agents`（`IAgentRunner`、`FakeEditorRunner` 只把輸入複製成 `preview.<ext>`、`Orchestrator` 以 `Channel<T>` 排隊，一次一個工作，重啟時 Queued 重排、Running 標失敗）；`VBear.Host`（`/api/jobs*`、`OrchestratorService`、`BearWorkSink` 帶動熊的 Working／WaitingReview、SignalR `JobChanged`）。
+- 前端：把影片拖到剪輯工位或剪輯熊 → 串流上傳；工位上有工作狀態標籤；點熊或工位打開工作台（`<video>` 播已登記成品、Esc 關閉、「選擇影片」檔案按鈕、「在 Editkin 精修」在 P2-a 探測非 Ready 時停用並顯示原因、「交付下一位」只呼叫骨架 API）。
+- 儲存：依派工單用 JSON 檔，**沒有**引入 SQLite（需另寫提案）；沒有寫 SQLite 提案。
+- 併入 P2-a 審查四點：ARCHITECTURE.md 舊句、EDITKIN-INTEGRATION.md ping／-32601 說明、`StdioMcpClient` 共用靜態空物件、`EditkinLocator` 以真實路徑（symlink）做契約路徑前綴檢查（含測試）。
+- 測試：`dotnet test VBear.sln` 465 全過（Core 123、Mcp 43、AssetTool 58、Data 90、Host 151）；`npm test` 56 全過（含新增 14 個 jobs 測試）、`npm run build` 成功。
+- 整窗截圖（Photino 視窗，暫存 VBEAR2_HOME，自製 4 秒 `testsrc2` .mp4，ffmpeg 只在本機產生樣本、不納入版控）：`docs/evidence/p2b-1-working.png`、`p2b-2-waiting-review.png`、`p2b-3-workbench-playing.png`。
+- 誠實註記：(1) 三張整窗圖的上傳是用 `curl` 把檔案 POST 到同一個 `/api/jobs`，沒有在 Photino 視窗裡真的拖檔（背景自動化無法從 Finder 拖進 WKWebView）；拖放手勢用瀏覽器合成的 `drop` 事件驗過（接受 mp4、`.txt` 被擋、落點高亮與提示），不是真人拖檔。(2) 播放用 `<video>` 在 WKWebView 實播到第 2.875 秒。(3) 沒有真的 Editkin 連線：Editkin 為 Ready 時按鈕只回報「還沒接上」。(4) 「交付下一位」回 501，Phase 3 才接走動交接與核准鎖。(5) 熊轉 WaitingReview 後沒有「關閉」動作，會停到下一支影片或 Phase 3。(6) 全域一次只跑一個工作。(7) 假執行器的「預覽」就是輸入檔的複本。(8) 路徑穿越測試沒有另做 mutation 檢查。
 
 ### 2026-12-12 首次 push 前的歷史去個資（董事長以卡片核准，只推 `v2-csharp-studio` 一次）
 - 原因：docs/INVENTORY-P0.md 第 13～15 行含本機絕對路徑（家目錄下的帳號名），推上公開倉庫前改成 `~/` 開頭：`~/.local/bin/node`、`~/.local/bin/npm`、`~/.hermes/node/bin/pnpm`。其他內容一律不變。
@@ -115,9 +125,17 @@
 | P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 2026-12-12 審查員第 1 輪 PASS |
 | P1-f | B01～B08 真圖替換佔位圖（去背、入庫、整窗截圖）；併入 P1-d 審查的四項非必修建議 | 2026-12-12 審查員第 1 輪 PASS |
 | P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 2026-12-12 審查員第 1 輪 PASS |
-| P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 2026-12-12 派工 |
+| P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 2026-12-12 審查員第 1 輪 PASS |
 
-## Phase 2～4：未開始
+### Phase 1–2 任務單全數完成（2026-12-12）
+P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a 已含在已 push 的／本機的歷史中，P2-b 為本機 commit，未 push）。下張單要帶的 5 點（P2-b 審查的非必修建議，這次只記錄、沒有改程式）：
+1. `JobEndpoints` 上限小於 1 MB 時，錯誤訊息的 MB 數會被整數除法截成 0 MB。
+2. 補一個 416（無效 Range）的測試。
+3. `jobs.ts` 遇到 `updatedAt` 同一毫秒的兩個狀態時，加狀態權重排序，避免狀態倒退。
+4. `JobStore` 讀到壞掉的 `job.json` 時，記警告或把檔案標成 `.corrupt`。
+5. `EditkinLocator` 直接回傳 `realLauncher`（真實路徑），消除檢查與使用之間的 TOCTOU 空窗。
+
+## Phase 3～4：未開始
 
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。

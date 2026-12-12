@@ -3,9 +3,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
+using VBear.Agents;
 using VBear.Core;
 using VBear.Core.Bears;
+using VBear.Core.Jobs;
 using VBear.Data;
+using VBear.Data.Jobs;
 using VBear.Data.Studio;
 using VBear.Mcp;
 
@@ -91,6 +94,25 @@ public static class StudioApp
                 });
         });
         builder.Services.AddHostedService<BearBehaviorService>();
+
+        // Feeding a bear: uploads are stored as JSON-described jobs under $VBEAR2_HOME/jobs, and one orchestrator runs
+        // them with the runner for the bear. P2-b registers only the fake editor; the real one replaces it later.
+        builder.Services.Configure<JobOptions>(builder.Configuration.GetSection("Studio:Jobs"));
+        builder.Services.AddSingleton(sp =>
+            new JobStore(Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable]),
+                sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<IOrchestratorSink, BearWorkSink>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var delay = TimeSpan.FromMilliseconds(Math.Max(0, sp.GetRequiredService<IOptions<JobOptions>>().Value.FakeDelayMs));
+            IReadOnlyDictionary<string, IAgentRunner> runners = new Dictionary<string, IAgentRunner>
+            {
+                [JobRules.BearIdForEditing] = new FakeEditorRunner(delay, sp.GetRequiredService<TimeProvider>()),
+            };
+            return new Orchestrator(sp.GetRequiredService<JobStore>(), runners, sp.GetRequiredService<IOrchestratorSink>(),
+                sp.GetRequiredService<TimeProvider>());
+        });
+        builder.Services.AddHostedService<OrchestratorService>();
         // Uploads are limited to 10 MB of picture; leave room for the multipart framing around it.
         builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o =>
             o.MultipartBodyLengthLimit = StudioEndpoints.MaxUploadRequestBytes);

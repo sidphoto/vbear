@@ -16,7 +16,7 @@ public static partial class StudioEndpoints
     /// <summary>A whole upload request may be a little larger than the 10 MB picture (multipart framing).</summary>
     public const long MaxUploadRequestBytes = CustomImage.MaxBytes + 1024 * 1024;
 
-    private static readonly string[] LoopbackNames = ["127.0.0.1", "localhost"];
+    internal static readonly string[] LoopbackNames = ["127.0.0.1", "localhost"];
 
     public static void MapStudioApi(this WebApplication app)
     {
@@ -56,6 +56,8 @@ public static partial class StudioEndpoints
             var refresh = request.Query["refresh"].ToString() is "1" or "true";
             return Results.Ok(await cache.GetAsync(refresh, ct));
         });
+
+        app.MapJobApi();
 
         app.MapGet("/api/studio/hud", (HudProvider hud) => Results.Ok(hud.Snapshot()));
 
@@ -206,6 +208,6 @@ public static partial class StudioEndpoints
         return name.Length > 24 ? name[..24] : name;
     }
 
-    private static IResult Error(int status, string message, IReadOnlyList<string>? details = null) =>
+    internal static IResult Error(int status, string message, IReadOnlyList<string>? details = null) =>
         Results.Json(new ApiError(message, details), statusCode: status);
 }

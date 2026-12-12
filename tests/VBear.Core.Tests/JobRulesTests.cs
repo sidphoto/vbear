@@ -1,0 +1,130 @@
+using VBear.Core.Jobs;
+
+namespace VBear.Core.Tests;
+
+public class JobRulesTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 12, 9, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset T1 = T0.AddMinutes(1);
+
+    private static Job NewJob(JobStatus status = JobStatus.Queued, string? error = null, IReadOnlyList<Artifact>? artifacts = null) =>
+        new("job-0123456789ab", "editor-bear", "clip.mp4", "source.mp4", status, T0, T0, error, artifacts ?? []);
+
+    [Theory]
+    [InlineData(JobStatus.Queued, JobStatus.Running)]
+    [InlineData(JobStatus.Queued, JobStatus.Failed)]
+    [InlineData(JobStatus.Running, JobStatus.WaitingReview)]
+    [InlineData(JobStatus.Running, JobStatus.Failed)]
+    [InlineData(JobStatus.WaitingReview, JobStatus.Delivered)]
+    [InlineData(JobStatus.WaitingReview, JobStatus.Running)]
+    public void Allowed_moves_succeed(JobStatus from, JobStatus to)
+    {
+        Assert.True(JobRules.CanTransition(from, to));
+        var next = JobRules.Transition(NewJob(from), to, T1, error: to == JobStatus.Failed ? "boom" : null,
+            artifacts: to == JobStatus.WaitingReview ? [new Artifact("preview.mp4", "video/mp4", 10)] : null);
+        Assert.Equal(to, next.Status);
+        Assert.Equal(T1, next.UpdatedAt);
+        Assert.Equal(T0, next.CreatedAt);
+    }
+
+    [Fact]
+    public void Every_move_not_in_the_table_throws()
+    {
+        var all = Enum.GetValues<JobStatus>();
+        var checkedPairs = 0;
+        foreach (var from in all)
+            foreach (var to in all)
+            {
+                if (JobRules.NextStates(from).Contains(to)) continue;
+                var ex = Assert.Throws<InvalidJobTransitionException>(() => JobRules.Transition(NewJob(from), to, T1));
+                Assert.Equal(from, ex.From);
+                Assert.Equal(to, ex.To);
+                checkedPairs++;
+            }
+        // 5 states x 5 targets = 25 pairs, 6 allowed.
+        Assert.Equal(19, checkedPairs);
+    }
+
+    [Theory]
+    [InlineData(JobStatus.Delivered)]
+    [InlineData(JobStatus.Failed)]
+    public void Finished_states_have_no_way_out(JobStatus end) => Assert.Empty(JobRules.NextStates(end));
+
+    [Fact]
+    public void Queued_cannot_jump_to_review_without_running()
+    {
+        Assert.False(JobRules.CanTransition(JobStatus.Queued, JobStatus.WaitingReview));
+        Assert.False(JobRules.CanTransition(JobStatus.Queued, JobStatus.Delivered));
+    }
+
+    [Fact]
+    public void Error_is_kept_only_for_failed_and_artifacts_only_for_review()
+    {
+        var running = JobRules.Transition(NewJob(), JobStatus.Running, T1, error: "ignored");
+        Assert.Null(running.Error);
+        Assert.Empty(running.Artifacts);
+
+        var review = JobRules.Transition(running, JobStatus.WaitingReview, T1, artifacts: [new Artifact("preview.mp4", "video/mp4", 5)]);
+        Assert.Single(review.Artifacts);
+
+        // A redo clears the old result: the artifact list never describes a pass that is no longer the current one.
+        var redo = JobRules.Transition(review, JobStatus.Running, T1);
+        Assert.Empty(redo.Artifacts);
+
+        var failed = JobRules.Transition(NewJob(JobStatus.Running), JobStatus.Failed, T1, error: "壞了");
+        Assert.Equal("壞了", failed.Error);
+    }
+
+    [Theory]
+    [InlineData("job-0123456789ab", true)]
+    [InlineData("job-0123456789AB", false)]
+    [InlineData("job-0123456789a", false)]
+    [InlineData("job-0123456789abc", false)]
+    [InlineData("../job-0123456789ab", false)]
+    [InlineData("job-0123456789ab/..", false)]
+    [InlineData("", false)]
+    public void Job_ids_are_exactly_job_dash_12_lowercase_hex(string id, bool ok) => Assert.Equal(ok, JobRules.IsJobId(id));
+
+    [Theory]
+    [InlineData("preview.mp4", true)]
+    [InlineData("Preview_1-final.mov", true)]
+    [InlineData("a", true)]
+    [InlineData("..", false)]
+    [InlineData("a..b.mp4", false)]
+    [InlineData(".hidden.mp4", false)]
+    [InlineData("../preview.mp4", false)]
+    [InlineData("sub/preview.mp4", false)]
+    [InlineData("sub\\preview.mp4", false)]
+    [InlineData("/etc/passwd", false)]
+    [InlineData("preview.mp4\0.png", false)]
+    [InlineData("preview.mp4 ", false)]
+    [InlineData("%2e%2e", false)]
+    [InlineData("", false)]
+    public void Artifact_names_are_one_plain_path_segment(string name, bool ok) => Assert.Equal(ok, JobRules.IsArtifactName(name));
+
+    [Fact]
+    public void Artifact_name_longer_than_64_is_refused() => Assert.False(JobRules.IsArtifactName(new string('a', 65)));
+
+    [Theory]
+    [InlineData("preview.mp4", "video/mp4")]
+    [InlineData("preview.MOV", "video/quicktime")]
+    [InlineData("cover.png", "image/png")]
+    [InlineData("page.html", null)]
+    [InlineData("image.svg", null)]
+    [InlineData("noext", null)]
+    public void Only_known_artifact_types_have_a_content_type(string name, string? expected) =>
+        Assert.Equal(expected, JobRules.ContentTypeFor(name));
+
+    [Theory]
+    [InlineData("clip.mp4", "clip.mp4")]
+    [InlineData("C:\\Users\\x\\clip.mp4", "clip.mp4")]
+    [InlineData("../../etc/passwd", "passwd")]
+    [InlineData("  ", "未命名")]
+    [InlineData(null, "未命名")]
+    [InlineData("a\u0007b\nc.mp4", "abc.mp4")]
+    public void Display_name_has_no_path_and_no_control_characters(string? raw, string expected) =>
+        Assert.Equal(expected, JobRules.DisplayName(raw));
+
+    [Fact]
+    public void Display_name_is_cut_at_80_characters() => Assert.Equal(80, JobRules.DisplayName(new string('x', 200)).Length);
+}

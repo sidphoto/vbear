@@ -1,5 +1,5 @@
 // REST helpers. Pure functions over an injectable fetch so they can be tested without a browser.
-import type { AnchorBehavior, ApiError, BearSummary, EditkinState, HudMetric, HudSnapshot, StudioLayout } from "./../contracts";
+import type { AnchorBehavior, ApiError, BearSummary, EditkinState, HudMetric, HudSnapshot, JobView, StudioLayout } from "./../contracts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -179,5 +179,91 @@ export function editkinLampText(s: EditkinState): { label: string; tone: LampTon
       return { label: "未安裝", tone: "off", detail: s.reason || "這台電腦沒有 Editkin" };
     default:
       return { label: "未知", tone: "unknown", detail: s.reason || "尚未能確認" };
+  }
+}
+
+// ---- Feeding a video to a bear ----
+
+/** Advisory only: the server's own limit (Studio:Jobs:MaxUploadBytes) has the last word. */
+export const MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** Quick checks before sending a video. The server also looks at the file's first bytes. */
+export function checkVideoFile(file: { name?: string; size: number }): string | null {
+  const name = (file.name ?? "").toLowerCase();
+  if (!name.endsWith(".mp4") && !name.endsWith(".mov")) return "剪輯熊只收 .mp4 和 .mov 影片。";
+  if (file.size === 0) return "檔案是空的。";
+  if (file.size > MAX_VIDEO_BYTES) return "影片超過 2 GB。";
+  return null;
+}
+
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as Partial<ApiError>;
+    if (typeof body.error === "string" && body.error) return body.error;
+  } catch {
+    /* keep the generic message */
+  }
+  return fallback;
+}
+
+export type FeedResult = { ok: true; job: JobView } | { ok: false; message: string };
+
+/**
+ * POST /api/jobs: the file itself is the request body, so the browser streams it from disk and the server streams it
+ * to disk; neither holds the whole video in memory. Never throws: a failure comes back as a zh-TW message.
+ */
+export async function feedBear(
+  bearId: string,
+  file: Blob & { name?: string },
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+): Promise<FeedResult> {
+  const problem = checkVideoFile({ name: file.name, size: file.size });
+  if (problem) return { ok: false, message: problem };
+  let res: Response;
+  try {
+    res = await fetchImpl(`/api/jobs?bear=${encodeURIComponent(bearId)}&name=${encodeURIComponent(file.name ?? "")}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+  } catch {
+    return { ok: false, message: "連不上辦公室服務，影片沒有送出。" };
+  }
+  if (res.ok) {
+    try {
+      return { ok: true, job: (await res.json()) as JobView };
+    } catch {
+      return { ok: false, message: "伺服器回應看不懂，影片可能已送出，請看工作台。" };
+    }
+  }
+  return { ok: false, message: await errorMessage(res, `影片沒有送出（HTTP ${res.status}）。`) };
+}
+
+/** GET /api/jobs?bear=… Null when it cannot be read (the caller keeps what it has). */
+export async function loadJobs(
+  bearId: string,
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+): Promise<JobView[] | null> {
+  try {
+    const res = await fetchImpl(`/api/jobs?bear=${encodeURIComponent(bearId)}`);
+    if (!res.ok) return null;
+    const body = (await res.json()) as unknown;
+    return Array.isArray(body) ? (body as JobView[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** POST /api/jobs/{id}/deliver. Until Phase 3 the server answers 501 and this returns that sentence. */
+export async function deliverJob(
+  id: string,
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/deliver`, { method: "POST" });
+    if (res.ok) return { ok: true, message: "已交付。" };
+    return { ok: false, message: await errorMessage(res, `交付失敗（HTTP ${res.status}）。`) };
+  } catch {
+    return { ok: false, message: "連不上辦公室服務，沒有交付。" };
   }
 }
