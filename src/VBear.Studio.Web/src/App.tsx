@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Hud } from "./studio/Hud";
+import { RunnerBadge } from "./studio/RunnerBadge";
 import { OfficeCanvas } from "./studio/OfficeCanvas";
 import { deskTest, stateLabelFor } from "./studio/placement";
 import { UploadPanel } from "./studio/UploadPanel";
@@ -76,6 +77,7 @@ export function App() {
           <span className="subtitle">小黑熊辦公室</span>
         </div>
         <div className="topbar-right">
+          <RunnerBadge />
           <span className={`status status-${status}`} aria-live="polite">
             {STATUS_LABEL[status]}
           </span>

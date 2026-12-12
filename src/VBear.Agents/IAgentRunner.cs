@@ -26,5 +26,12 @@ public interface IAgentRunner
     /// </summary>
     decimal? EstimateCostNtd(AgentRunRequest request);
 
+    /// <summary>
+    /// A reason this runner will not run this request at all, asked before the cost estimate. Null (the default) means "no objection".
+    /// A real runner that is not ready, or has no usable cost estimate, answers here: the job is Blocked with this sentence, nothing is
+    /// reserved against the daily cap and nothing is started. A throw counts as a refusal ("unknown is a no").
+    /// </summary>
+    string? RefuseReason(AgentRunRequest request) => null;
+
     Task<IReadOnlyList<ProducedFile>> RunAsync(AgentRunRequest request, CancellationToken ct);
 }

@@ -88,6 +88,11 @@ export function EditorWorkbench({ bearId, bearName, jobs, onPickFile, feedMessag
               />
             ) : isStopped(job) ? (
               <StoppedJob job={job} lead="這支影片沒有剪成" />
+            ) : job.artifacts.some((a) => a.name === "dry-run-plan.json") ? (
+              <p className="job-empty" data-testid="workbench-dryrun">
+                這是 dry-run：只產生了計畫檔，沒有真的剪，所以沒有預覽。{" "}
+                <a href={job.artifacts.find((a) => a.name === "dry-run-plan.json")!.url} target="_blank" rel="noreferrer">看計畫檔</a>
+              </p>
             ) : (
               <p className="job-empty" data-testid="workbench-waiting">{bearName}正在處理，完成後這裡會出現預覽。</p>
             )}

@@ -132,6 +132,26 @@ export interface EditkinState {
   checkedAt: string;
 }
 
+// ---- Runners: which kind of runner each bear uses (GET /api/runners) ----
+
+export type RunnerKind = "fake" | "dryrun" | "real";
+
+export interface RunnerBearLine {
+  bearId: string;
+  kind: RunnerKind;
+  note: string;
+}
+
+export interface RunnerStatus {
+  mode: RunnerKind;
+  /** The sentence the server wants shown, e.g. 「真實執行器：停用」. */
+  label: string;
+  realEnabled: boolean;
+  bears: RunnerBearLine[];
+  /** A setting that could not be read, in one zh-TW sentence; null when all is fine. */
+  problem: string | null;
+}
+
 // ---- Jobs: feeding a video to a bear (GET/POST /api/jobs, SignalR JobChanged) ----
 
 export type JobStatus = "queued" | "running" | "awaitingApproval" | "waitingReview" | "delivered" | "failed" | "blocked" | "cancelled";

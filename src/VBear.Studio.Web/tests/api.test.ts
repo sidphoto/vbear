@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { editkinLampText, loadEditkin, moveObject, type FetchLike } from "../src/studio/api.ts";
+import { editkinLampText, loadEditkin, loadRunners, moveObject, runnerBadgeText, type FetchLike } from "../src/studio/api.ts";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -154,4 +154,60 @@ test("editkin: refresh adds the query", async () => {
   let url = "";
   await loadEditkin(async (u) => ((url = u), json(200, editkinBody())), true);
   assert.equal(url, "/api/integrations/editkin?refresh=1");
+});
+
+// ---- P4-d: which runners are in use ----
+
+const runnerBody = (over: Record<string, unknown> = {}) => ({
+  mode: "fake",
+  label: "真實執行器：停用",
+  realEnabled: false,
+  bears: [{ bearId: "editor-bear", kind: "fake", note: "假執行器，不花錢。" }],
+  problem: null,
+  ...over,
+});
+
+test("runners: the default shows 「真實執行器：停用」 in the grey tone", async () => {
+  const s = await loadRunners(async () => json(200, runnerBody()));
+  const badge = runnerBadgeText(s);
+  assert.equal(badge.label, "真實執行器：停用");
+  assert.equal(badge.tone, "off");
+  assert.match(badge.detail, /editor-bear：假執行器/);
+});
+
+test("runners: dry-run is yellow and says it only makes a plan", async () => {
+  const s = await loadRunners(async () => json(200, runnerBody({ mode: "dryrun", label: "真實執行器：dry-run（只產生計畫，不呼叫外部）" })));
+  const badge = runnerBadgeText(s);
+  assert.equal(badge.tone, "warn");
+  assert.match(badge.label, /dry-run/);
+});
+
+test("runners: real mode is green only when some bear can run, yellow when everything refuses", async () => {
+  const on = runnerBadgeText(await loadRunners(async () => json(200, runnerBody({ mode: "real", label: "真實執行器：啟用", realEnabled: true }))));
+  assert.equal(on.tone, "ok");
+  const refusing = runnerBadgeText(
+    await loadRunners(async () => json(200, runnerBody({ mode: "real", label: "真實執行器：已設為真實，但目前全部拒絕執行", realEnabled: true }))),
+  );
+  assert.equal(refusing.tone, "warn");
+});
+
+test("runners: a setting problem is shown in the detail and keeps the badge from looking calm", async () => {
+  const s = await loadRunners(async () => json(200, runnerBody({ problem: "Studio:Runners:Mode 的值看不懂，已改用假執行器（fake）。" })));
+  const badge = runnerBadgeText(s);
+  assert.equal(badge.tone, "warn");
+  assert.match(badge.detail, /看不懂/);
+});
+
+test("runners: a failed read, a bad body and a network error are 「未知」, never 「停用」", async () => {
+  const bad: FetchLike[] = [
+    async () => json(500, { error: "x" }),
+    async () => json(200, { mode: "turbo", label: "x" }),
+    async () => new Response("not json", { status: 200 }),
+    async () => { throw new TypeError("offline"); },
+  ];
+  for (const f of bad) {
+    const badge = runnerBadgeText(await loadRunners(f));
+    assert.equal(badge.label, "真實執行器：未知");
+    assert.equal(badge.tone, "unknown");
+  }
 });

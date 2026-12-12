@@ -5,6 +5,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using VBear.Agents;
 using VBear.Agents.Cover;
+using VBear.Agents.Real;
 using VBear.Core;
 using VBear.Core.Bears;
 using VBear.Core.Handoff;
@@ -104,6 +105,7 @@ public static class StudioApp
         builder.Services.Configure<JobOptions>(builder.Configuration.GetSection("Studio:Jobs"));
         builder.Services.Configure<GuardOptions>(builder.Configuration.GetSection("Studio:Guard"));
         builder.Services.Configure<CoverOptions>(builder.Configuration.GetSection("Studio:Cover"));
+        builder.Services.Configure<RunnerOptions>(builder.Configuration.GetSection("Studio:Runners"));
         builder.Services.AddSingleton(sp =>
         {
             var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("VBear.Jobs");
@@ -135,19 +137,21 @@ public static class StudioApp
                 onProblem: (msg, ex) => log.LogWarning(ex, "{Message}", msg));
         });
         builder.Services.AddSingleton<IOrchestratorSink, BearWorkSink>();
+        // Which runner each bear gets. The default is every bear's fake runner. A real runner exists only for the editor bear (Editkin,
+        // through MCP) and is chosen only by Studio:Runners:Mode; see RunnerSetup.
         builder.Services.AddSingleton(sp =>
         {
             var jobs = sp.GetRequiredService<IOptions<JobOptions>>().Value;
             var clock = sp.GetRequiredService<TimeProvider>();
             var delay = TimeSpan.FromMilliseconds(Math.Max(0, jobs.FakeDelayMs));
-            // Every bear's runner is a fake that costs nothing: nothing here calls an AI or the network. The one outside program
+            // Every fake runner costs nothing: nothing here calls an AI or the network. The one outside program
             // is a local ffmpeg that the design bear may run for a cover frame (found, never installed; see CoverOptions).
             var cover = sp.GetRequiredService<IOptions<CoverOptions>>().Value;
             ICoverFrameSource frames = cover.Enabled
                 ? new FfmpegCoverFrameSource(FfmpegLocator.ForThisMachine(cover.FfmpegPath),
                     TimeSpan.FromMilliseconds(Math.Clamp(cover.TimeoutMs, 1000, 120_000)), Math.Clamp(cover.MaxOutputBytes, 64 * 1024, 64L * 1024 * 1024))
                 : new NoCoverFrameSource("已用設定停用從影片取影格，用佔位圖。");
-            var runners = new Dictionary<string, IAgentRunner>
+            var fakes = new Dictionary<string, IAgentRunner>
             {
                 [JobRules.BearIdForEditing] = new FakeEditorRunner(delay, clock),
                 ["design-bear"] = new FakeDesignRunner(delay, clock, frames),
@@ -155,9 +159,19 @@ public static class StudioApp
                 ["support-bear"] = new FakeSupportRunner(delay, clock),
             };
             foreach (var (bearId, cost) in jobs.FakeEstimateNtd)
-                if (runners.TryGetValue(bearId, out var inner) && cost >= 0) runners[bearId] = new FakeEstimateRunner(inner, cost);
-            return new Orchestrator(sp.GetRequiredService<JobStore>(), runners, sp.GetRequiredService<IOrchestratorSink>(),
-                sp.GetRequiredService<SpendGuard>(), clock,
+                if (fakes.TryGetValue(bearId, out var inner) && cost >= 0) fakes[bearId] = new FakeEstimateRunner(inner, cost);
+            var options = sp.GetRequiredService<IOptions<RunnerOptions>>().Value;
+            var reals = new Dictionary<string, IRealRunner>
+            {
+                [JobRules.BearIdForEditing] = new EditkinEditorRunner(sp.GetRequiredService<IEditkinLocator>(), sp.GetRequiredService<IEditkinPreflight>()),
+            };
+            return new RunnerSetup(options.Mode, options.EstimateNtd, fakes, reals, clock);
+        });
+        builder.Services.AddSingleton(sp =>
+        {
+            var jobs = sp.GetRequiredService<IOptions<JobOptions>>().Value;
+            return new Orchestrator(sp.GetRequiredService<JobStore>(), sp.GetRequiredService<RunnerSetup>().Runners, sp.GetRequiredService<IOrchestratorSink>(),
+                sp.GetRequiredService<SpendGuard>(), sp.GetRequiredService<TimeProvider>(),
                 jobs.HandoffDelayMs is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : null,
                 jobs.MaxParallel);
         });

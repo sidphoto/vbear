@@ -308,6 +308,20 @@ public sealed class Orchestrator(
             }
 
             var request = new AgentRunRequest(job, inputPath, store.OutputDirectory(jobId), UpstreamOf(job));
+            // A runner may refuse before any money question (a real runner that is not ready, or has no usable cost estimate).
+            string? refused;
+            try { refused = runner.RefuseReason(request); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                OnProblem?.Invoke($"job {jobId}: refuse check failed", ex);
+                refused = "執行器無法確認自己能不能執行，先擋下。";
+            }
+            if (refused is not null)
+            {
+                await BlockAsync(jobId, refused, ct);
+                return;
+            }
+
             decimal? estimate;
             try { estimate = runner.EstimateCostNtd(request); }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -318,14 +332,7 @@ public sealed class Orchestrator(
             var decision = guard.Check(jobId, owner, estimate);
             if (!decision.Allowed)
             {
-                var reason = decision.Reason ?? "花費停損擋下這個工作。";
-                var blocked = store.Update(jobId, j =>
-                    JobRules.CanTransition(j.Status, JobStatus.Blocked) ? JobRules.Transition(j, JobStatus.Blocked, _clock.GetUtcNow(), reason) : j);
-                if (blocked is not null)
-                {
-                    await sink.JobChangedAsync(blocked, ct);
-                    await sink.GuardBlockedAsync(blocked, reason, GuardKind.Spend, ct);
-                }
+                await BlockAsync(jobId, decision.Reason ?? "花費停損擋下這個工作。", ct);
                 return;
             }
 
@@ -424,6 +431,16 @@ public sealed class Orchestrator(
         if (length > JobRules.HashLimitBytes) return null;
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+
+    /// <summary>Queued → Blocked with the reason, and the same "stopped at the money gate" signal the spend stop uses. Retry and cancel work from Blocked.</summary>
+    private async Task BlockAsync(string jobId, string reason, CancellationToken ct)
+    {
+        var blocked = store.Update(jobId, j =>
+            JobRules.CanTransition(j.Status, JobStatus.Blocked) ? JobRules.Transition(j, JobStatus.Blocked, _clock.GetUtcNow(), reason) : j);
+        if (blocked is null) return;
+        await sink.JobChangedAsync(blocked, ct);
+        await sink.GuardBlockedAsync(blocked, reason, GuardKind.Spend, ct);
     }
 
     private async Task FailAsync(string jobId, string reason, CancellationToken ct)

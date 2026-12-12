@@ -1,5 +1,5 @@
 // REST helpers. Pure functions over an injectable fetch so they can be tested without a browser.
-import type { AnchorBehavior, ApiError, BearSummary, EditkinState, HudMetric, HudSnapshot, JobView, SpendSnapshot, StudioLayout } from "./../contracts";
+import type { AnchorBehavior, ApiError, BearSummary, EditkinState, HudMetric, HudSnapshot, JobView, RunnerStatus, SpendSnapshot, StudioLayout } from "./../contracts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -180,6 +180,38 @@ export function editkinLampText(s: EditkinState): { label: string; tone: LampTon
     default:
       return { label: "未知", tone: "unknown", detail: s.reason || "尚未能確認" };
   }
+}
+
+// ---- Which runners are in use ----
+
+const RUNNER_MODES = ["fake", "dryrun", "real"];
+
+/** GET /api/runners. Returns null when it cannot be read: the badge then says 「未知」, never 「停用」. */
+export async function loadRunners(fetchImpl: FetchLike = (i, o) => fetch(i, o)): Promise<RunnerStatus | null> {
+  try {
+    const res = await fetchImpl("/api/runners");
+    if (!res.ok) return null;
+    const body = (await res.json()) as Partial<RunnerStatus>;
+    if (typeof body.mode !== "string" || !RUNNER_MODES.includes(body.mode) || typeof body.label !== "string") return null;
+    return {
+      mode: body.mode as RunnerStatus["mode"],
+      label: body.label,
+      realEnabled: body.realEnabled === true,
+      bears: Array.isArray(body.bears) ? body.bears : [],
+      problem: typeof body.problem === "string" ? body.problem : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The badge in the top bar. Fake = real runner off (grey); dry-run = plan only (yellow); real = on (green only if some bear can run). */
+export function runnerBadgeText(s: RunnerStatus | null): { label: string; tone: LampTone; detail: string } {
+  if (!s) return { label: "真實執行器：未知", tone: "unknown", detail: "讀不到執行器狀態，不能當作停用。" };
+  const lines = s.bears.map((b) => `${b.bearId}：${b.note}`).join("\n");
+  const detail = [s.problem, lines].filter(Boolean).join("\n");
+  const tone: LampTone = s.mode === "fake" ? "off" : s.mode === "dryrun" ? "warn" : s.label.endsWith("啟用") ? "ok" : "warn";
+  return { label: s.label, tone: s.problem && s.mode === "fake" ? "warn" : tone, detail };
 }
 
 // ---- Feeding a video to a bear ----

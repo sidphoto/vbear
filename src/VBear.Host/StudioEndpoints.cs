@@ -57,6 +57,15 @@ public static partial class StudioEndpoints
             return Results.Ok(await cache.GetAsync(refresh, ct));
         });
 
+        // Which runner each bear uses (fake / dry-run / real) and, for a real one, whether it would refuse. Read-only; same origin rule.
+        app.MapGet("/api/runners", (HttpRequest request, RunnerSetup runners) =>
+        {
+            if (request.Headers.Origin.Count > 0
+                && !(Uri.TryCreate(request.Headers.Origin.ToString(), UriKind.Absolute, out var origin) && LoopbackNames.Contains(origin.Host)))
+                return Error(403, "只接受本機視窗的請求。");
+            return Results.Ok(runners.Report());
+        });
+
         app.MapJobApi();
 
         app.MapGet("/api/studio/hud", (HudProvider hud) => Results.Ok(hud.Snapshot()));

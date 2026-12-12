@@ -12,6 +12,12 @@ h1 { margin: 0; font-size: 1.35rem; }
 .beat { color: #b9b2a3; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .muted { color: #b9b2a3; }
 
+.runner-badge { display: inline-flex; align-items: center; gap: 0.45em; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; background: rgba(10, 12, 18, 0.55); color: #d9d3c5; white-space: nowrap; }
+.runner-badge i { width: 0.7em; height: 0.7em; border-radius: 50%; background: #8b93a7; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.runner-badge-ok i { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+.runner-badge-warn i { background: #ffd45e; box-shadow: 0 0 6px #ffd45e; }
+.runner-badge-unknown { outline: 1px dashed #8b93a7; }
+
 .status { padding: 3px 12px; border-radius: 999px; font-size: 0.8rem; background: #444; }
 .status-connected { background: #2e7d4f; }
 .status-reconnecting, .status-connecting { background: #9a7a1e; }
