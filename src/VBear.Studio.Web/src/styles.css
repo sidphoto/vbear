@@ -120,6 +120,8 @@ h1 { margin: 0; font-size: 1.35rem; }
 .object.drop-active { outline: 3px dashed #7fe3a0; outline-offset: -2px; background: rgba(127, 227, 160, 0.18); }
 .drop-hint { position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); z-index: 6; background: #7fe3a0; color: #0f3320; font-weight: 700; font-size: clamp(9px, 1.2cqw, 15px); padding: 2px 10px; border-radius: 999px; white-space: nowrap; pointer-events: none; }
 .desk-job { position: absolute; left: 50%; top: -4%; transform: translate(-50%, -140%); z-index: 5; max-width: 130%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(8px, 1cqw, 13px); line-height: 1.4; padding: 1px 8px; border-radius: 999px; background: rgba(10, 12, 18, 0.82); pointer-events: none; }
+.desk-job.edge-right { left: auto; right: 0; transform: translateY(-140%); }
+.desk-job.edge-left { left: 0; transform: translateY(-140%); }
 .desk-job.tone-busy { color: #8ec5ff; }
 .desk-job.tone-attention { color: #ffd45e; }
 .desk-job.tone-ok { color: #7fe3a0; }

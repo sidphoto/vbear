@@ -97,7 +97,7 @@ export function App() {
         </div>
       </header>
 
-      <Hud />
+      <Hud refreshKey={jobs.map((j) => `${j.id}:${j.status}`).join(",")} />
 
       {error && <p className="banner error" role="alert">{error}</p>}
       {moveError && (

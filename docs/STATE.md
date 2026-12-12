@@ -135,7 +135,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 4. `JobStore` 讀到壞掉的 `job.json` 時，記警告或把檔案標成 `.corrupt`。
 5. `EditkinLocator` 直接回傳 `realLauncher`（真實路徑），消除檢查與使用之間的 TOCTOU 空窗。
 
-## Phase 3：進行中
+## Phase 3：完成（2026-12-12，驗收：自媒體流程端對端跑完，且在發布前停在人類核准關卡）
 
 ### P3-a 實作結果（2026-12-12 審查員第 1 輪 PASS，request 13c1e18d，無必修；本機 commit，未 push）
 - 目標：剪輯熊→圖文熊→發布熊→客服熊→歸檔變成有規則、有存檔、fail-closed 的流水線；`POST /api/jobs/{id}/deliver` 從 501 變成真的交接。全部是假執行器、成本 0，沒有任何網路、發文或付費 AI。
@@ -154,7 +154,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 整窗截圖（Photino，暫存 VBEAR2_HOME，curl 上傳並 deliver）：`docs/evidence/p3b-1-departure.png`、`p3b-2-mid-corridor.png`、`p3b-3-arrival-received.png`。
 - 已知限制／誠實註記：(1) 走回程用真實時間，`HandoffDelayMs` 只改「去程」等待；(2) 一次只處理一份工作，所以排隊是佇列順序而非多隻熊並行；(3) 重開 App 後熊都是 Idle，但工作可能仍是 WaitingReview，已用 `Idle→WalkingHandoff` 處理；(4) 「收到！」從視窗收到事件起算 2 秒，中途才連線的視窗看不到；(5) 底部狀態列對回程仍寫「前往休息點」（狀態文字只依狀態）；(6) 回座位氣泡與接棒熊名牌在抵達瞬間會部分重疊；(7) 截圖的上傳與 deliver 用 curl，不是在視窗內點「交付下一位」（按鈕流程由 npm 測試與 P3-a 的整合測試涵蓋，Photino 背景點擊仍不穩）；(8) 核准、HUD 花費是 P3-c／P3-d。
 
-### P3-c 實作結果（2026-12-12；審查員第 1 輪 PASS，已本機 commit，已派 P3-d；基底 dc8858b）
+### P3-c 實作結果（2026-12-12；審查員第 1 輪 PASS，已本機 commit `2b43147`；基底 dc8858b）
 - 後端：`FakeDesignRunner`（封面佔位 PNG、3 張輪播卡、文案）、`FakePublishRunner`（排程草稿，停在核准鎖）、`FakeSupportRunner`（關鍵字規則與私訊腳本，完成後由人手歸檔）取代 `FakePassThroughRunner`（該檔保留、不再註冊，仍有幾個測試用它）。全部離線、成本 0、輸出標 `simulated: true`，不呼叫 AI、社群平台或 ffmpeg（刻意一律不用 ffmpeg，封面是程式產生的佔位圖，圖說寫明「不是影片的畫面」）。
 - 新 `PUT /api/jobs/{id}/artifacts/{name}`（`ArtifactEditService`）：只能改 `design-copy.json`（圖文熊 `waitingReview` 時）與 `publish-draft.json`（發布熊 `awaitingApproval` 時）；403 外來 Origin、413 超過 64 KB、400 格式或內容不合、404、409 狀態不對。存檔後重新登記大小與 sha256，所以 `contentHash` 會跟著文字變，核准一定涵蓋剛存的內容。
 - 前端 `src/workbenches/`：`DesignWorkbench`（封面、輪播卡、可改文案與標籤）、`PublishWorkbench`（四平台勾選、排程時間、紅色「核准發布（模擬）」、明寫「不會真的發出去」）、`SupportWorkbench`（規則與腳本預覽）；剪輯工作台搬進同資料夾（`git mv`，歷史保留）。熊的點擊改成 `onOpenWorkbench(bearId)`，依熊 id 開對應工作台；拖檔上傳仍只限剪輯熊。有未儲存修改時核准與交付按鈕停用。
@@ -164,6 +164,21 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 視窗內真的點過：開圖文工作台、改文案並按「儲存文案」（檔案內容確認已變）、「交付下一位」交給發布熊、開發布工作台、**按紅色「核准發布（模擬）」**（`publish-plan.json` 寫入 `已核准（模擬，未實際發布）`、`simulated: true`）、交給客服熊、按「歸檔」（歷史 4 筆都是 human，狀態 delivered／archived，帳本花費 0）。只有「上傳 mp4」和第一次「剪輯熊→圖文熊」交付是用 curl，沒有在視窗內做（Finder 檔案無法拖進 WKWebView）。
 - 已知限制／誠實註記：(1) 全部是假輸出，沒有真的 AI、沒有真的發布；(2) 發布熊等核准時氣泡仍是通用的「！完成」，以工位標籤「等你核准」為準；(3) 最右邊工位的標籤文字在畫布邊緣會被切掉（已歸檔／已核准那串較長的字），P3-d 順手處理或接受；(4) 核准後只能再交給客服熊，不能收回；(5) 時間欄用 `datetime-local`，以電腦時區轉成 UTC；(6) HUD「今日花費」仍「未知」，P3-d 接帳本；(7) 全域一次只跑一個工作；(8) `FakePassThroughRunner.cs` 未使用但沒刪，等負責人與董事長同意再刪；(9) 沒有真的 Editkin 連線。
 
+### P3-d 實作結果（2026-12-12；只 stage、未 commit，待審查員；基底 2b43147）
+- 端對端測試 `tests/VBear.Host.Tests/EndToEndTests.cs`（WebApplicationFactory＋真的 SignalR client）：`The_media_pipeline_runs_end_to_end_and_stops_at_the_human_approval_before_anything_is_published`（上傳 mp4→剪輯→圖文（含改文案）→發布停在 AwaitingApproval，此時沒有 `publish-plan.json`、交給客服 409、錯雜湊 409→核准後才寫計畫檔→客服→歸檔；事件順序全程斷言，帳本 4 筆都是 0 元）、`With_the_cap_at_zero_a_run_that_costs_money_is_blocked_announced_and_the_HUD_says_so`（上限 0、預估 NT$5 的測試 runner→Blocked＋`GuardBlocked spend`，runner 一次都沒跑）、`A_damaged_ledger_makes_the_HUD_say_unknown_instead_of_zero_and_costly_runs_stay_blocked`、`With_a_cap_set_the_HUD_shows_the_cap_and_the_running_total`。
+- HUD「今日花費」接 SpendGuard 帳本：新 `SpendHudSource`（來源「本機帳本」，說明列「上限 NT$x」或「上限未設定」，被擋的工作加「・N 項被擋」；帳本壞掉顯示「未知」不是 0）。`HudMetric` 增 `note`；前端工作狀態一變就重讀 HUD，另外每 30 秒。模型配額、KPI 沒來源，照舊「未知」。
+- P3-c 審查四點建議：(a) 交付鈕可帶 `disabledReason`，圖文工作台有未存的文案時寫「先儲存文案再交付」；(b) `ArtifactEditService` 寫檔前用 `store.ResolveArtifact` 確認檔案可信（被換成連結、不見、大小或雜湊不符回 409）；(c) 工位標籤靠近畫布左右邊緣時貼邊（`deskLabelEdge`），不再被切；(d) 發布熊在核准鎖前的氣泡改「等你核准」。
+- 測試：`dotnet build` 0 錯誤；`dotnet test` Core 165、Data 109、Mcp 43、AssetTool 58、Host 211，共 586 全過；`npm test` 82 通過；`npm run build` 成功。
+- 實機 Photino（暫存 VBEAR2_HOME，自製 mp4）整窗截圖 `docs/evidence/p3d-1` 到 `p3d-11`：剪輯熊等看、圖文工作台、有未存文案時擋交付、發布熊等核准（辦公室）、核准鎖畫面、核准後（模擬）、最右工位標籤、客服工作台、歸檔、HUD 設了上限、HUD 帳本壞掉顯示未知。每一棒的按鈕都在視窗內點過。
+- 已知限制／誠實註記：(1) 實機的 mp4 是用 curl 帶 Origin 上傳（檔案無法拖進 WKWebView），上傳之後每一步都是在視窗內點的；(2) 假執行器預估都是 0，所以真視窗看不到 Blocked，花費停損以 xunit 端對端驗證；(3) 封面是產生的佔位圖；(4) 沒有連 Editkin（剪輯軟體狀態顯示未知）；(5) 全 app 一次只處理一份工作；(6) `Blocked` 目前是終點。
+
+### Phase 3 完成總結
+- 驗收達成：自媒體流程（剪輯→圖文→發布→客服→歸檔）端對端跑完，發布前一定停在人類核准關卡，核准後只寫模擬計畫檔，沒有任何真實對外動作。
+- P3-a `06e0418`、P3-b `dc8858b`、P3-c `2b43147` 已本機 commit；P3-d 待審後 commit；全部未 push（origin 仍在 9fae559）。
+
+### P3-d 審查與收尾（2026-12-12）
+- 審查員第 1 輪 PASS，Phase 3 全部完成：P3-a `06e0418`、P3-b `dc8858b`、P3-c `2b43147`、P3-d 本筆 commit。`FakePassThroughRunner.cs` 刪除與否已由負責人交回 CEO 馬斯克請董事長決定，同意前不動。
+
 ### 待決／可清理（刪任何東西都要先列清單，經負責人交 CEO 轉董事長同意）
 - `src/VBear.Agents/FakePassThroughRunner.cs`：P3-c 起不再接進正式流程，保留當測試替身（相關測試照舊，不改名、不刪）。是否刪除，P3-d 收尾時由負責人一併提出，同意前不動。（負責人 2026-12-12 13:42 決定）
 
@@ -171,3 +186,11 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。
+- 從 Phase 3 的已知限制帶過來（寫入者建議，順序與取捨由負責人定）：
+  1. 真實執行器取代假執行器（每一個都要先過花費停損與核准鎖，成本預估不得再是 0 的假值）。
+  2. 多工作並行（目前全 app 一次只跑一份工作）與 `Blocked` 工作的重跑／解除。
+  3. Editkin 外部 MCP 接進剪輯熊（只走外部 MCP，不嵌 GPL 原始碼）。
+  4. 封面改成影片真實影格（本機 ffmpeg 找不到時仍退回佔位圖）。
+  5. HUD 模型配額與 KPI 找到真實來源之前維持「未知」。
+  6. 核准後的收回、重新核准流程。
+  7. `FakePassThroughRunner.cs` 是否刪除：見上方「待決／可清理」，需董事長同意。

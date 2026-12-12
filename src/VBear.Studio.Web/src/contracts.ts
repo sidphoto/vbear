@@ -111,6 +111,8 @@ export interface HudMetric {
   value: string | null;
   source: string | null;
   asOf: string | null;
+  /** One short extra line: for spend, the cap and how many runs were blocked; with no value, why it is unknown. */
+  note?: string | null;
 }
 
 export interface HudSnapshot {

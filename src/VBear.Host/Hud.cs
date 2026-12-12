@@ -22,17 +22,21 @@ public sealed class HudProvider(IEnumerable<IHudMetricSource> sources, ILogger<H
 
     private HudMetric ReadCell(string id, string label)
     {
+        string? whyUnknown = null;
         foreach (var source in sources.Where(s => s.MetricId == id))
         {
             try
             {
-                if (source.Read() is { Value: not null, Source: not null } metric) return metric with { Id = id, Label = label };
+                var metric = source.Read();
+                if (metric is { Value: not null, Source: not null }) return metric with { Id = id, Label = label };
+                // A source that knows it cannot know (a damaged ledger) may say why; the value stays unknown.
+                if (metric?.Note is { Length: > 0 } note) whyUnknown ??= note;
             }
             catch (Exception ex)
             {
                 log.LogWarning(ex, "HUD source for {Metric} failed", id);
             }
         }
-        return new HudMetric(id, label, null, null, null);
+        return new HudMetric(id, label, null, null, null, whyUnknown);
     }
 }

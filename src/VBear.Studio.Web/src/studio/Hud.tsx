@@ -3,7 +3,7 @@ import type { HudMetric } from "./../contracts";
 import { hudCellText, loadHud } from "./api";
 
 /** The top bar: today's spend, model quota and KPI. A cell with no data source says 「未知」 instead of a number. */
-export function Hud() {
+export function Hud({ refreshKey = "" }: { /** Changes whenever a job changes, so the spend cell reads again right away (it also reads every 30 seconds). */ refreshKey?: string }) {
   const [metrics, setMetrics] = useState<HudMetric[] | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -23,7 +23,7 @@ export function Hud() {
       disposed = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [refreshKey]);
 
   return (
     <section className="hud" aria-label="營運總覽" data-testid="hud">

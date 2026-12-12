@@ -85,6 +85,7 @@ public static class StudioApp
             new EditkinStatusCache(sp.GetRequiredService<IEditkinPreflight>(), sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<ClientVisibility>();
         builder.Services.AddSingleton<HudProvider>();
+        builder.Services.AddSingleton<IHudMetricSource, SpendHudSource>();
         builder.Services.AddSingleton(sp =>
         {
             var o = sp.GetRequiredService<IOptions<StudioOptions>>().Value;

@@ -7,7 +7,7 @@ using VBear.Data.Jobs;
 namespace VBear.Agents;
 
 /// <summary>What <see cref="ArtifactEditService.EditAsync"/> decided.</summary>
-public enum EditOutcome { Saved, NotFound, WrongState, NotEditable, Invalid }
+public enum EditOutcome { Saved, NotFound, WrongState, NotEditable, Invalid, FileNotTrusted }
 
 /// <summary>
 /// Lets a person fine-tune the two texts the workbenches show: the design bear's caption (<c>design-copy.json</c>, while it
@@ -37,6 +37,14 @@ public sealed class ArtifactEditService(JobStore store, IOrchestratorSink sink, 
             if (job.Owner != holder || job.Status != status || job.Artifacts.All(a => a.Name != name))
             {
                 outcome = EditOutcome.WrongState;
+                return job;
+            }
+
+            // The file must still be exactly what was registered: a real file in a real output folder, not a link, not changed
+            // in size. Otherwise the write below could land somewhere else (the output folder or the file swapped for a link).
+            if (store.ResolveArtifact(job.Id, name) is null)
+            {
+                outcome = EditOutcome.FileNotTrusted;
                 return job;
             }
 

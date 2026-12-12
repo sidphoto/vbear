@@ -213,6 +213,7 @@ public static class JobEndpoints
                 EditOutcome.NotEditable => StudioEndpoints.Error(400, "這個檔案不能修改。"),
                 EditOutcome.WrongState => StudioEndpoints.Error(409, "這個工作現在不能改這個檔案（已經交出去，或已核准）。"),
                 EditOutcome.Invalid => StudioEndpoints.Error(400, problem),
+                EditOutcome.FileNotTrusted => StudioEndpoints.Error(409, "這個成品檔不見了、被換成連結，或和登記的不一樣，為了安全不能修改。"),
                 _ => Results.Ok(JobView.From(job!)),
             };
         });

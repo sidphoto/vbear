@@ -697,6 +697,32 @@ public class JobEndpointTests
     }
 
     [Fact]
+    public async Task A_saved_file_swapped_for_a_link_or_changed_behind_our_back_is_never_written_to()
+    {
+        using var fx = Fixture();
+        var job = await AtDesign(fx);
+        var copy = Path.Combine(OutputDir(fx, job.Id), FakeDesignRunner.CopyName);
+
+        // changed on disk after it was registered: the size no longer matches
+        var original = File.ReadAllText(copy);
+        File.AppendAllText(copy, "  ");
+        var changed = await Put(fx, job.Id, FakeDesignRunner.CopyName, new { caption = "不該寫進去" });
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        Assert.DoesNotContain("不該寫進去", File.ReadAllText(copy));
+        File.WriteAllText(copy, original);
+
+        // replaced by a symlink to some other file: the link target must stay untouched
+        var outside = Path.Combine(fx.Home, "outside.txt");
+        File.WriteAllText(outside, "do not touch");
+        File.Delete(copy);
+        File.CreateSymbolicLink(copy, outside);
+        var linked = await Put(fx, job.Id, FakeDesignRunner.CopyName, new { caption = "不該寫進去" });
+        Assert.Equal(HttpStatusCode.Conflict, linked.StatusCode);
+        Assert.Equal("do not touch", File.ReadAllText(outside));
+        Assert.True(new FileInfo(copy).LinkTarget is not null, "the link itself was left as it was");
+    }
+
+    [Fact]
     public async Task Editing_the_draft_changes_the_content_hash_so_an_old_hash_no_longer_approves_and_the_new_one_does()
     {
         using var fx = Fixture();

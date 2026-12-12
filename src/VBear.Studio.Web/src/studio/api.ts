@@ -129,8 +129,8 @@ const FALLBACK_HUD: HudMetric[] = [
 
 /** What a HUD cell shows: the value only when it has a source; otherwise 「未知」. */
 export function hudCellText(m: HudMetric): { value: string; note: string; known: boolean } {
-  if (m.value && m.source) return { value: m.value, note: `來源：${m.source}`, known: true };
-  return { value: "未知", note: "尚無資料來源", known: false };
+  if (m.value && m.source) return { value: m.value, note: m.note ? `來源：${m.source}・${m.note}` : `來源：${m.source}`, known: true };
+  return { value: "未知", note: m.note || "尚無資料來源", known: false };
 }
 
 const EDITKIN_STATUSES = ["ready", "outdated", "notInstalled", "unknown"];

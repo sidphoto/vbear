@@ -3,7 +3,7 @@ import { assetUrl, type JobView, type StudioLayout, type StudioObject } from "./
 import { moveObject } from "./api";
 import { EditkinLamp } from "./EditkinLamp";
 import { dragHasFiles, EDITOR_BEAR_ID, jobLabel, latestJob } from "./jobs";
-import { BEAR_CELLS, blockedBy, bubbleFor, deskHandoffLine, deskTest, dragTarget, fitsInGrid, placeBear } from "./placement";
+import { BEAR_CELLS, blockedBy, bubbleFor, deskHandoffLine, deskLabelEdge, deskTest, dragTarget, fitsInGrid, placeBear } from "./placement";
 import type { BearView } from "./state";
 import { hasWorkbench, workbenchTitle } from "../workbenches/registry";
 
@@ -220,6 +220,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
           const deskJob = o.kind === "workstation" && o.assignedBotId && !editMode ? latestJob(jobs, o.assignedBotId) : null;
           const jobLine = deskJob ? jobLabel(deskJob) : null;
           const handingOver = editMode ? null : deskHandoffLine(layout, o, bears);
+          const deskEdge = deskLabelEdge(layout, at, o);
           return (
             <div
               key={o.id}
@@ -254,7 +255,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
                 </div>
               )}
               {!handingOver && jobLine && deskJob && (
-                <div className={`desk-job tone-${jobLine.tone}`} data-testid="desk-job" data-bear={deskJob.bearId} data-status={deskJob.status} title={deskJob.originalName}>
+                <div className={`desk-job tone-${jobLine.tone}${deskEdge ? ` edge-${deskEdge}` : ""}`} data-testid="desk-job" data-bear={deskJob.bearId} data-status={deskJob.status} title={deskJob.originalName}>
                   {jobLine.label} · {deskJob.originalName}
                 </div>
               )}
@@ -266,7 +267,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
           const sinceMs = Date.parse(b.stateSince);
           const place = placeBear(layout, b, { nowMs: clock, sinceMs: Number.isNaN(sinceMs) ? clock : sinceMs });
           if (!place) return null;
-          const bubble = bubbleFor(b, nameOf, isDesk);
+          const bubble = bubbleFor(b, nameOf, isDesk, latestJob(jobs, b.id)?.status === "awaitingApproval");
           const opensWorkbench = hasWorkbench(b.id) && !editMode;
           const takesFiles = b.id === EDITOR_BEAR_ID && !editMode;
           const benchName = workbenchTitle(b.id);

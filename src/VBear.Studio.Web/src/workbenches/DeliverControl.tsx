@@ -10,15 +10,17 @@ interface Props {
   onDelivered: (toBearId: string) => void;
   /** Said under the button while the job can be handed on. */
   readyHint: string;
+  /** When set, the button is off and this is why (for example unsaved edits); it replaces the other lines. */
+  disabledReason?: string;
 }
 
 /** 「交付下一位」: the bears the handoff graph allows from the job's holder, and a button. The server has the last word. */
-export function DeliverControl({ job, nameOf, onDelivered, readyHint }: Props) {
+export function DeliverControl({ job, nameOf, onDelivered, readyHint, disabledReason }: Props) {
   const [target, setTarget] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const targets = job ? deliverTargets(job.bearId) : [];
   const chosen = targets.includes(target) ? target : (targets[0] ?? "");
-  const ready = job?.status === "waitingReview" && !!chosen;
+  const ready = job?.status === "waitingReview" && !!chosen && !disabledReason;
 
   async function deliver() {
     if (!job || !chosen) return;
@@ -40,7 +42,7 @@ export function DeliverControl({ job, nameOf, onDelivered, readyHint }: Props) {
         </button>
       </span>
       <small className="reason" data-testid="workbench-deliver-reason">
-        {job?.status === "waitingReview" ? readyHint : job?.status === "awaitingApproval" ? "要先核准才能交付。" : "要有等你看的成品才能交付。"}
+        {disabledReason ?? (job?.status === "waitingReview" ? readyHint : job?.status === "awaitingApproval" ? "要先核准才能交付。" : "要有等你看的成品才能交付。")}
       </small>
       {note && <small className="reason bad" role="alert" data-testid="workbench-deliver-note">{note}</small>}
     </span>

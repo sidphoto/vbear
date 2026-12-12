@@ -42,7 +42,7 @@ User data lives in `$VBEAR2_HOME` (default `~/.vbear2`, never the v1 `~/.vbear`)
 | `GET /api/studio/layout` | `StudioLayout` |
 | `PUT /api/studio/objects/{id}/position` body `{gridX, gridY}` | 200 with the new `StudioLayout` (revision + 1, saved, `LayoutChanged` pushed). 400 `ApiError` (zh-TW) for a bad body or a position outside the grid; 404 for an unknown object |
 | `POST /api/studio/custom-objects` multipart `file`, `name?`, `behavior` (`coffee`/`charge`/`lounge`/`none`), `widthCells`, `heightCells` (1–8) | 201 with the new `StudioLayout` (revision + 1, saved, `LayoutChanged` pushed). Only PNG or WebP, at most 10 MB, 1–4096 px: the extension must be `.png`/`.webp` **and** the bytes must be that format (magic bytes, IHDR/IEND or RIFF/WEBP chunks); SVG and anything else is 400 (zh-TW). 403 when `Origin` is not loopback; 413 over the limit; 415 not multipart; 409 when the layout refuses (the stored file is discarded). The file is kept as `$VBEAR2_HOME/assets/custom/custom-<12 hex>.png|webp` |
-| `GET /api/studio/hud` | `HudSnapshot { metrics: [{id,label,value,source,asOf}] }` for 今日花費, 模型配額, KPI. A value is shown only when it also has a `source`; there is no source wired yet, so all three are 「未知」 |
+| `GET /api/studio/hud` | `HudSnapshot { metrics: [{id,label,value,source,asOf,note}] }` for 今日花費, 模型配額, KPI. A value is shown only when it also has a `source`. Only 今日花費 has one (P3-d, `SpendHudSource`: value `NT$<total>`, source 「本機帳本」, `note` = `上限 NT$<cap>` or `上限未設定`, plus `・N 項被擋`); 模型配額 and KPI have no source and stay 「未知」 |
 | `POST /api/jobs?bear=editor-bear&name=<file>` raw body = the file (`application/octet-stream`) | 201 with a `JobView` (status `queued`). Streamed to `$VBEAR2_HOME/jobs/<id>/input/source.mp4|mov` (the client's file name is only shown, never used as a path). Only `.mp4`/`.mov`, and the first bytes must be an MP4/MOV (`ftyp`, or classic QuickTime atoms for `.mov`): 415 otherwise. Size limit `Studio:Jobs:MaxUploadBytes` (default 2 GiB) checked on `Content-Length` and while streaming: 413. 400 for an empty body or a bear that takes no videos; 404 unknown bear; 403 when `Origin` is not loopback |
 | `GET /api/jobs[?bear=]` | The 20 newest `JobView`s, newest first |
 | `GET /api/jobs/{id}` | `JobView { id, bearId, originalName, status, createdAt, updatedAt, error, artifacts: [{name, contentType, bytes, url}], stage, history: [{from, to, utc, approvedBy}], inherited: [{fromBearId, name, contentType, bytes, url}], approval: {utc, approvedBy, simulated, label} \| null, contentHash \| null }`; `bearId` is the bear that holds the job now; `contentHash` is set only while `awaitingApproval`; 404 for an unknown or malformed id |
@@ -113,7 +113,7 @@ One job moves along the line editor → design → publish → support → archi
 - **Visibility**: `StudioProvider` calls `ReportVisibility` after connecting, after a reconnect and on `visibilitychange`. `ClientVisibility` keeps it per connection; with no visible client the behaviour loop ticks every `Studio:HiddenTickMs` (10 s) instead of `Studio:VisibleTickMs` (1 s). A newly visible client wakes the loop at once.
 - **Custom objects** (`VBear.Data/Studio/CustomImage`, `CustomAssetStore`, `StudioLayoutService.AddCustomObject`): ids are server-made (`custom-<12 hex>` asset, `obj-<12 hex>` object), the name only labels the object, files are re-verified on every read and symlinks refused, at most 50 custom objects. Behaviour `none` becomes a decoration; any other behaviour becomes an `interactiveAnchor` with that `AnchorBehavior`. It is put on the first free spot below the corridor row and can then be dragged like any object. `GET /api/studio/assets/{id}` serves `custom-*` ids from this store with the same headers as built-in assets.
 - **Overlap rule (decision)**: workstations and interactive anchors are *blocking* and cannot overlap each other (move and add are refused with a zh-TW 400; the front end shows the red ghost and reverts). Decorations and HUD widgets overlap freely. Reasons: a bear's stand point is the cell in front of its desk or anchor, so two overlapping blocking objects would make that point ambiguous or hidden under the other object; decorations carry no stand point, and forbidding them would only make a crowded office harder to arrange. Layout files that already contain overlaps still load (validation does not check overlap), so nothing a user saved is lost.
-- **HUD** (`Host/Hud.cs`): `IHudMetricSource` is the extension point; with none registered every cell is 「未知」/「尚無資料來源」. The front end also shows 「未知」 when the request fails and polls every 30 s.
+- **HUD** (`Host/Hud.cs`): `IHudMetricSource` is the extension point; with none registered every cell is 「未知」/「尚無資料來源」. Since P3-d `SpendHudSource` (registered first) reads the SpendGuard ledger for 今日花費 (see the P3-d section); an unreadable ledger gives value null, no source and a note 「帳本讀不到或曾損毀，今天的累計未知」, never 0. The front end also shows 「未知」 when the request fails and polls every 30 s.
 
 ### Front end (P1-c)
 
@@ -184,3 +184,38 @@ Front end, `src/workbenches/` (the editor workbench moved here from `studio/`):
 | `data.ts` | pure transforms (parsers, hashtags, time conversion, dirty/problem checks, `approveGate`), tested by `tests/workbenches.test.ts` |
 
 The approve button is on only when the job is at the lock, has a `contentHash`, and has no unsaved edits. It sends `POST /api/jobs/{id}/approve` with `confirm: true` and that hash; a stale hash gets 409 and the window says so. Everything fake is labelled 「模擬」; the result text is 「已核准（模擬，未實際發布）」, never 「已發布」.
+
+### End to end, spend HUD and the whole REST surface (P3-d)
+
+Phase 3 acceptance: the self-media line runs from an uploaded mp4 to the archive and stops at the human approval lock before anything is "published" (a simulated plan file only). `tests/VBear.Host.Tests/EndToEndTests.cs` runs it through `WebApplicationFactory` plus a real SignalR client and checks the order of events:
+
+| Step (human action) | Events seen, in this order |
+| --- | --- |
+| upload mp4 to the editor bear | `JobChanged editor running` → `JobChanged editor waitingReview` |
+| 交付 → design | `HandoffRequested editor>design` → `HandoffAcknowledged design` → `JobChanged design running` → `waitingReview` |
+| (optional) `PUT` the copy | no event; the artifact is re-registered, so `contentHash` changes |
+| 交付 → publish | `HandoffRequested design>publish` → `HandoffAcknowledged publish` → `running` → `awaitingApproval` → `GuardBlocked kind=approval`. At this point there is **no** `publish-plan.json`; deliver to support is 409; a wrong hash is 409 |
+| `approve` with the current hash | `JobChanged publish waitingReview` (approval attached, `simulated: true`); only now `publish-plan.json` exists |
+| 交付 → support | `HandoffRequested publish>support` → `HandoffAcknowledged support` → `running` → `waitingReview` |
+| 交付 → archive | `HandoffRequested support>archive` → `JobChanged delivered` (stage `archived`; no acknowledgement for an archive). History holds four `human` entries; the ledger holds four entries, all NT$0 |
+
+Spend stop end to end: with `Studio:Guard:DailySpendCap = 0` and a test runner that estimates NT$5, the design handoff ends `JobChanged design blocked` → `GuardBlocked kind=spend`, the runner never runs, the next deliver is 409 and the HUD says 上限 NT$0・1 項被擋. A damaged ledger makes the HUD say 「未知」 (not 0) and blocks every costly run.
+
+**`SpendHudSource`** (`VBear.Host`, an `IHudMetricSource`, metric id `spendToday`): reads the same `SpendGuard` snapshot as `GET /api/guard/spend`, so the HUD and the guard cannot disagree. The front end (`Hud.tsx`) reloads when any job's status changes (`refreshKey`) as well as every 30 s, and `hudCellText` appends the `note`.
+
+Small P3-c follow-ups made in P3-d: `DeliverControl` takes a `disabledReason` (the design bench says 「先儲存文案再交付」 while the copy has unsaved edits); `ArtifactEditService` refuses to write when `JobStore.ResolveArtifact` cannot vouch for the file (missing, swapped for a link, or different from the registered size/hash) and the endpoint answers 409; a desk label that would run past the left or right edge of the floor is pinned to that edge (`deskLabelEdge` in `placement.ts`); the publish bear's bubble reads 「等你核准」 at the lock.
+
+REST summary (everything is loopback only; state-changing calls also refuse a foreign `Origin` with 403):
+
+| Method and path | Success | Errors |
+| --- | --- | --- |
+| `GET /api/jobs`, `GET /api/jobs/{id}` | 200 `JobView` | 404 |
+| `POST /api/jobs?bear=&name=` | 201 | 400, 413, 415 |
+| `GET /api/jobs/{id}/artifacts/{name}` | 200/206 file | 400, 404, 416 |
+| `PUT /api/jobs/{id}/artifacts/{name}` | 200 `JobView` | 400, 403, 404, 409 (wrong state or file not trusted), 413 |
+| `POST /api/jobs/{id}/deliver` | 202 `JobView` | 400 (edge not allowed), 403, 404, 409 (not `waitingReview`) |
+| `POST /api/jobs/{id}/approve` | 200 `JobView` | 400, 403, 404, 409 (wrong hash, wrong state) |
+| `GET /api/guard/spend` | 200 `SpendSnapshot` | none |
+| `GET /api/studio/hud` | 200 `HudSnapshot` | none (the cells say 「未知」 instead) |
+
+Known limits after Phase 3: one job runs at a time across the whole app; every runner is fake and costs 0, so a real `Blocked` can only be seen in tests; 模型配額 and KPI have no source; the cover is a generated placeholder, not a frame of the video; Editkin is not connected from the Studio yet; a `Blocked` job is final.

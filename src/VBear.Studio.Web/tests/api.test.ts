@@ -101,6 +101,15 @@ test("HUD: a failed read gives three unknown cells; a value without a source sti
   assert.equal(ok.failed, false);
   assert.deepEqual(hudCellText(ok.metrics[0]), { value: "3/5", note: "來源：ledger", known: true });
   assert.equal(hudCellText({ id: "x", label: "x", value: "9", source: null, asOf: null }).value, "未知");
+  // a note rides along: next to the source when known, as the reason when not
+  assert.deepEqual(
+    hudCellText({ id: "spendToday", label: "今日花費", value: "NT$0", source: "本機帳本", asOf: null, note: "上限未設定" }),
+    { value: "NT$0", note: "來源：本機帳本・上限未設定", known: true },
+  );
+  assert.deepEqual(
+    hudCellText({ id: "spendToday", label: "今日花費", value: null, source: null, asOf: null, note: "帳本讀不到或曾損毀，今天的累計未知" }),
+    { value: "未知", note: "帳本讀不到或曾損毀，今天的累計未知", known: false },
+  );
 });
 
 const editkinBody = (over: object = {}) => ({

@@ -123,11 +123,13 @@ export function bubbleFor(
   names: (id: string) => string | undefined,
   /** True for a workstation id: a bear walking to its own desk is going back to its seat, not to a rest spot. */
   isDesk: (id: string) => boolean = () => false,
+  /** True while this bear's job is stopped at the approval lock: it is not "done", it waits for a person. */
+  atApprovalLock = false,
 ): Bubble | null {
   if (bear.acknowledging) return { text: "收到！", tone: "ok" };
   switch (bear.state) {
     case "waitingReview":
-      return { text: "! 完成", tone: "attention" };
+      return atApprovalLock ? { text: "等你核准", tone: "attention" } : { text: "! 完成", tone: "attention" };
     case "walkingHandoff":
       return { text: `交給${(bear.anchorId && names(bear.anchorId)) || "下一位"}`, tone: "info" };
     case "walkingToAnchor":
@@ -207,4 +209,15 @@ export function stateLabelFor(
 export function deskTest(layout: StudioLayout): (id: string) => boolean {
   const desks = new Set(layout.objects.filter((o) => o.kind === "workstation").map((o) => o.id));
   return (id) => desks.has(id);
+}
+
+/**
+ * A desk's job label is centred over the desk and may be up to 130% as wide as it. Next to the left or right edge of the
+ * floor that would be cut off, so the label is pinned to that edge of the desk instead.
+ */
+export function deskLabelEdge(layout: StudioLayout, at: { gridX: number }, o: StudioObject): "left" | "right" | null {
+  const spill = o.widthCells * 0.15;
+  if (at.gridX + o.widthCells + spill > layout.columns) return "right";
+  if (at.gridX - spill < 0) return "left";
+  return null;
 }

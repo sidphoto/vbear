@@ -324,13 +324,16 @@ public class HudAndBehaviourTests
     }
 
     [Fact]
-    public async Task Hud_has_three_cells_and_every_one_is_unknown_without_a_data_source()
+    public async Task Hud_has_three_cells_and_only_the_spend_cell_has_a_source_the_ledger()
     {
         using var host = new StudioFixture();
         var hud = await host.Client.GetFromJsonAsync<HudSnapshot>("/api/studio/hud", StudioJson.Create());
         Assert.Equal(["spendToday", "modelQuota", "kpi"], hud!.Metrics.Select(m => m.Id));
         Assert.Equal(["今日花費", "模型配額", "KPI"], hud.Metrics.Select(m => m.Label));
-        Assert.All(hud.Metrics, m => { Assert.Null(m.Value); Assert.Null(m.Source); });
+        // P3-d: the spend cell reads the spend stop's own ledger (nothing has run, so NT$0); quota and KPI still have no source.
+        Assert.Equal(("NT$0", "本機帳本"), (hud.Metrics[0].Value, hud.Metrics[0].Source));
+        Assert.Contains("上限未設定", hud.Metrics[0].Note);
+        Assert.All(hud.Metrics.Skip(1), m => { Assert.Null(m.Value); Assert.Null(m.Source); });
     }
 
     [Fact]
@@ -338,13 +341,13 @@ public class HudAndBehaviourTests
     {
         using var host = new StudioFixture(services: s =>
         {
-            s.AddSingleton<IHudMetricSource>(new FixedSource("spendToday", "NT$ 12", "billing.csv"));
+            s.AddSingleton<IHudMetricSource>(new FixedSource("kpi", "3/5", "kpi.csv"));
             s.AddSingleton<IHudMetricSource>(new FixedSource("modelQuota", "80%", null));      // no source -> unknown
         });
         var hud = await host.Client.GetFromJsonAsync<HudSnapshot>("/api/studio/hud", StudioJson.Create());
-        Assert.Equal(("NT$ 12", "billing.csv"), (hud!.Metrics[0].Value, hud.Metrics[0].Source));
+        Assert.Equal(("3/5", "kpi.csv"), (hud!.Metrics[2].Value, hud.Metrics[2].Source));
         Assert.Null(hud.Metrics[1].Value);
-        Assert.Null(hud.Metrics[2].Value);
+        Assert.Null(hud.Metrics[1].Source);
     }
 
     [Fact]

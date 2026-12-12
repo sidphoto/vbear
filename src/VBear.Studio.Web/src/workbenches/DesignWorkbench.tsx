@@ -127,10 +127,11 @@ export function DesignWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, onD
       )}
       <div className="workbench-actions">
         <DeliverControl
-          job={dirty ? null : job}
+          job={job}
           nameOf={nameOf}
           onDelivered={onDelivered}
-          readyHint={dirty ? "先儲存文案再交付。" : "交給發布熊後，會停在「等你核准」，也不會真的發出去。"}
+          disabledReason={dirty ? "先儲存文案再交付。" : undefined}
+          readyHint="交給發布熊後，會停在「等你核准」，也不會真的發出去。"
         />
       </div>
       {note && <p className={`banner ${note.tone === "error" ? "error" : "hint"}`} role={note.tone === "error" ? "alert" : "status"} data-testid="workbench-note">{note.text}</p>}

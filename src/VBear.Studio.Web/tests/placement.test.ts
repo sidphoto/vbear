@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BEAR_CELLS, bubbleFor, deskHandoffLine, dragTarget, fitsInGrid, placeBear } from "../src/studio/placement.ts";
+import { BEAR_CELLS, bubbleFor, deskHandoffLine, deskLabelEdge, dragTarget, fitsInGrid, placeBear } from "../src/studio/placement.ts";
 import type { StudioLayout, StudioObject } from "../src/contracts.ts";
 
 const obj = (o: Partial<StudioObject> & Pick<StudioObject, "id" | "gridX" | "gridY">): StudioObject => ({
@@ -190,4 +190,22 @@ test("a bear walking back to its own desk says 回座位, not the name of a rest
   const isDesk = (id: string) => id.startsWith("ws-");
   assert.equal(bubbleFor({ state: "walkingToAnchor", anchorId: "ws-editor-bear", acknowledging: false }, names, isDesk)!.text, "回座位");
   assert.equal(bubbleFor({ state: "walkingToAnchor", anchorId: "coffee-1", acknowledging: false }, names, isDesk)!.text, "前往咖啡機");
+});
+
+test("bubbles: a publish bear stopped at the approval lock says 等你核准, not 完成", () => {
+  const names = () => undefined;
+  const waiting = { state: "waitingReview" as const, anchorId: null, acknowledging: false };
+  assert.deepEqual(bubbleFor(waiting, names, () => false, true), { text: "等你核准", tone: "attention" });
+  assert.equal(bubbleFor(waiting, names, () => false, false)!.text, "! 完成");
+  // the lock only changes the waiting bubble: a bear that is acknowledging still says 收到！
+  assert.equal(bubbleFor({ ...waiting, acknowledging: true }, names, () => false, true)!.text, "收到！");
+});
+
+test("a desk's job label is pinned to the floor edge it would otherwise spill over", () => {
+  const floor = { ...layout, columns: 24 } as StudioLayout;
+  const desk = (gridX: number) => obj({ id: "ws", kind: "workstation", gridX, gridY: 0, widthCells: 3 });
+  assert.equal(deskLabelEdge(floor, { gridX: 21 }, desk(21)), "right");
+  assert.equal(deskLabelEdge(floor, { gridX: 0 }, desk(0)), "left");
+  assert.equal(deskLabelEdge(floor, { gridX: 10 }, desk(10)), null);
+  assert.equal(deskLabelEdge(floor, { gridX: 20 }, desk(20)), null); // 20 + 3 + 0.45 still fits in 24
 });
