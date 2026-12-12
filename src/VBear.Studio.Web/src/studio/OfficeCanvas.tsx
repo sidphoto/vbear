@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent,
 import { assetUrl, type JobView, type StudioLayout, type StudioObject } from "./../contracts";
 import { moveObject } from "./api";
 import { EditkinLamp } from "./EditkinLamp";
-import { dragHasFiles, EDITOR_BEAR_ID, jobStatusText, latestJob } from "./jobs";
+import { dragHasFiles, EDITOR_BEAR_ID, jobLabel, latestJob } from "./jobs";
 import { BEAR_CELLS, blockedBy, bubbleFor, dragTarget, fitsInGrid, placeBear } from "./placement";
 import type { BearView } from "./state";
 
@@ -23,7 +23,7 @@ interface Props {
   editMode: boolean;
   onLayout: (layout: StudioLayout) => void;
   onError: (message: string | null) => void;
-  /** Jobs of the editor bear; the newest one is summarised on its desk. */
+  /** Jobs of every bear; a desk summarises the newest job its bear holds. */
   jobs: JobView[];
   /** A video was dropped on the editor bear's desk. */
   onFeed: (file: File) => void;
@@ -97,7 +97,6 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
   const clock = useFrameClock(bears.some(isWalking));
   /** True while a file is held over the editor bear's desk. */
   const [dropActive, setDropActive] = useState(false);
-  const editorJob = latestJob(jobs, EDITOR_BEAR_ID);
 
   /** Only the editor bear's desk and the bear itself take files; everything else lets the page ignore the drop. */
   const dropProps = (accepts: boolean) =>
@@ -219,7 +218,9 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
           const isDragging = drag?.id === o.id;
           const cellW = drag ? drag.cellPx : 0;
           const isEditorDesk = o.kind === "workstation" && o.assignedBotId === EDITOR_BEAR_ID;
-          const jobLine = isEditorDesk && !editMode && editorJob ? jobStatusText(editorJob.status) : null;
+          // Every bear's desk says what its newest job is doing (a job moves from desk to desk).
+          const deskJob = o.kind === "workstation" && o.assignedBotId && !editMode ? latestJob(jobs, o.assignedBotId) : null;
+          const jobLine = deskJob ? jobLabel(deskJob) : null;
           return (
             <div
               key={o.id}
@@ -248,9 +249,9 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
               {editMode && <span className="object-tag">{o.name}</span>}
               {isEditorDesk && !editMode && <EditkinLamp />}
               {isEditorDesk && !editMode && dropActive && <div className="drop-hint" data-testid="drop-hint">放開就交給剪輯熊</div>}
-              {jobLine && editorJob && (
-                <div className={`desk-job tone-${jobLine.tone}`} data-testid="desk-job" title={editorJob.originalName}>
-                  {jobLine.label} · {editorJob.originalName}
+              {jobLine && deskJob && (
+                <div className={`desk-job tone-${jobLine.tone}`} data-testid="desk-job" data-bear={deskJob.bearId} data-status={deskJob.status} title={deskJob.originalName}>
+                  {jobLine.label} · {deskJob.originalName}
                 </div>
               )}
             </div>

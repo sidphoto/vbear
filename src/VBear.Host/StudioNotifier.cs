@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.SignalR;
 using VBear.Core.Bears;
+using VBear.Core.Handoff;
 using VBear.Core.Studio;
 
 namespace VBear.Host;
@@ -15,4 +16,10 @@ public sealed class StudioNotifier(IHubContext<StudioHub> hub)
 
     public Task JobChangedAsync(JobView job, CancellationToken ct = default) =>
         hub.Clients.All.SendAsync(StudioHub.JobChangedEvent, job, ct);
+
+    public Task HandoffRequestedAsync(HandoffRequested handoff, CancellationToken ct = default) =>
+        hub.Clients.All.SendAsync(StudioHub.HandoffRequestedEvent, handoff, ct);
+
+    public Task GuardBlockedAsync(GuardBlocked blocked, CancellationToken ct = default) =>
+        hub.Clients.All.SendAsync(StudioHub.GuardBlockedEvent, blocked, ct);
 }

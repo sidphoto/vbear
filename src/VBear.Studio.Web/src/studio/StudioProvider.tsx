@@ -10,7 +10,7 @@ import {
   type StudioLayout,
 } from "./../contracts";
 import { loadJobs, loadStudio } from "./api";
-import { applyJob, applyJobsSnapshot, EDITOR_BEAR_ID } from "./jobs";
+import { applyJob, applyJobsSnapshot } from "./jobs";
 import {
   applyBearEvent,
   applyBearsSnapshot,
@@ -28,7 +28,7 @@ export interface StudioContextValue {
   bears: BearView[] | null;
   layout: StudioLayout | null;
   error: string | null;
-  /** Jobs of the editor bear, newest first (pushed by the server; a full read after connecting and reconnecting). */
+  /** Jobs of every bear (a job moves between bears, `bearId` is its holder), newest first (pushed by the server; a full read after connecting and reconnecting). */
   jobs: JobView[];
   /** Take a job the server just returned (an upload's answer), unless we already have a newer copy. */
   acceptJob: (job: JobView) => void;
@@ -86,7 +86,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
 
     async function loadJobList() {
-      const list = await loadJobs(EDITOR_BEAR_ID);
+      const list = await loadJobs();
       if (!disposed && list) setJobs((prev) => applyJobsSnapshot(prev, list));
     }
 

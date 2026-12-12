@@ -70,6 +70,8 @@ export const HubEvents = {
   layoutChanged: "LayoutChanged",
   bearStateChanged: "BearStateChanged",
   jobChanged: "JobChanged",
+  handoffRequested: "HandoffRequested",
+  guardBlocked: "GuardBlocked",
 } as const;
 
 export interface Heartbeat {
@@ -129,7 +131,7 @@ export interface EditkinState {
 
 // ---- Jobs: feeding a video to a bear (GET/POST /api/jobs, SignalR JobChanged) ----
 
-export type JobStatus = "queued" | "running" | "waitingReview" | "delivered" | "failed";
+export type JobStatus = "queued" | "running" | "awaitingApproval" | "waitingReview" | "delivered" | "failed" | "blocked";
 
 export interface JobArtifact {
   name: string;
@@ -149,6 +151,63 @@ export interface JobView {
   updatedAt: string;
   error: string | null;
   artifacts: JobArtifact[];
+  /** editing | design | publish | support | archived. */
+  stage: string;
+  /** One entry per handoff, oldest first. `approvedBy` is always "human". */
+  history: HandoffEntry[];
+  /** Files of earlier bears the job still carries (same URL shape as artifacts). */
+  inherited: InheritedArtifact[];
+  /** Set once a human opened the approval lock. Always simulated: nothing is published. */
+  approval: JobApproval | null;
+  /** Only while `status` is awaitingApproval: send it back to POST /api/jobs/{id}/approve. */
+  contentHash: string | null;
+}
+
+export interface HandoffEntry {
+  from: string;
+  to: string;
+  utc: string;
+  approvedBy: string;
+}
+
+export interface InheritedArtifact {
+  fromBearId: string;
+  name: string;
+  contentType: string;
+  bytes: number;
+  url: string;
+}
+
+export interface JobApproval {
+  utc: string;
+  approvedBy: string;
+  simulated: boolean;
+  /** The one sentence every window uses: 「已核准（模擬，未實際發布）」. Never say 「已發布」. */
+  label: string;
+}
+
+/** SignalR HandoffRequested: the sender has pressed 交付 and the receiver will start after the walk. */
+export interface HandoffRequested {
+  jobId: string;
+  fromBearId: string;
+  toBearId: string;
+  utc: string;
+}
+
+/** SignalR GuardBlocked: an approval lock closed or refused something (kind approval), or the spend stop blocked a run (kind spend). */
+export interface GuardBlocked {
+  jobId: string;
+  reason: string;
+  kind: "approval" | "spend";
+}
+
+/** GET /api/guard/spend. `totalNtd` null = unknown (damaged ledger); `capNtd` null = no cap set (show 「未設定」). */
+export interface SpendSnapshot {
+  date: string;
+  totalNtd: number | null;
+  capNtd: number | null;
+  source: string;
+  status: "ok" | "unknown";
 }
 
 /** Valid `behavior` values for POST /api/studio/custom-objects ("none" makes a decoration). */

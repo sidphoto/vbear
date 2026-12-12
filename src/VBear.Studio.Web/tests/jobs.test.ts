@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { EditkinState, JobView } from "../src/contracts.ts";
-import { applyJob, applyJobsSnapshot, dragHasFiles, editkinButton, jobStatusText, latestJob, previewOf } from "../src/studio/jobs.ts";
-import { checkVideoFile, deliverJob, feedBear, loadJobs, MAX_VIDEO_BYTES, type FetchLike } from "../src/studio/api.ts";
+import { applyJob, applyJobsSnapshot, deliverTargets, dragHasFiles, editkinButton, jobLabel, jobStatusText, latestJob, previewOf } from "../src/studio/jobs.ts";
+import { approveJob, checkVideoFile, deliverJob, feedBear, loadJobs, loadSpend, MAX_VIDEO_BYTES, type FetchLike } from "../src/studio/api.ts";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -15,6 +15,11 @@ const job = (over: Partial<JobView> = {}): JobView => ({
   updatedAt: "2026-12-12T04:00:00.000Z",
   error: null,
   artifacts: [],
+  stage: "editing",
+  history: [],
+  inherited: [],
+  approval: null,
+  contentHash: null,
   ...over,
 });
 
@@ -51,6 +56,10 @@ test("jobStatusText covers every status and treats an unknown one as bad", () =>
   assert.equal(jobStatusText("waitingReview").tone, "attention");
   assert.equal(jobStatusText("delivered").tone, "ok");
   assert.equal(jobStatusText("failed").tone, "bad");
+  assert.equal(jobStatusText("awaitingApproval").label, "等你核准");
+  assert.equal(jobStatusText("awaitingApproval").tone, "attention");
+  assert.equal(jobStatusText("blocked").label, "已擋下");
+  assert.equal(jobStatusText("blocked").tone, "bad");
   assert.equal(jobStatusText("nonsense" as never).label, "未知");
 });
 
@@ -150,13 +159,93 @@ test("loadJobs returns the list, or null when it cannot be read", async () => {
   assert.equal(await loadJobs("editor-bear", async () => { throw new Error("x"); }), null);
 });
 
-test("deliverJob returns the server's sentence (501 until Phase 3) and never throws", async () => {
+test("deliverJob posts the target as JSON, accepts 202 and returns the server's own sentence when refused", async () => {
   let seen: { url: string; init?: RequestInit } | undefined;
-  const r = await deliverJob("job-000000000001", async (url, init) => ((seen = { url, init }), json(501, { error: "交付要等第 3 階段才會接上。" })));
+  const ok = await deliverJob("job-000000000001", "publish-bear", async (url, init) => ((seen = { url, init }), json(202, job())));
   assert.equal(seen!.url, "/api/jobs/job-000000000001/deliver");
   assert.equal(seen!.init!.method, "POST");
-  assert.equal(r.ok, false);
-  assert.match(r.message, /第 3 階段/);
-  assert.equal((await deliverJob("x", async () => json(200, {}))).ok, true);
-  assert.equal((await deliverJob("x", async () => { throw new Error("x"); })).ok, false);
+  assert.deepEqual(JSON.parse(seen!.init!.body as string), { toBearId: "publish-bear" });
+  assert.equal(ok.ok, true);
+  const refused = await deliverJob("x", "support-bear", async () => json(400, { error: "不能把這個工作交給 support-bear。" }));
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /不能把這個工作交給/);
+  assert.equal((await deliverJob("x", "design-bear", async () => json(409, {}))).ok, false);
+  assert.equal((await deliverJob("x", "design-bear", async () => { throw new Error("x"); })).ok, false);
+});
+
+test("approveJob sends confirm and the hash it was shown, and says 模擬 on success, never 已發布", async () => {
+  let seen: { url: string; init?: RequestInit } | undefined;
+  const r = await approveJob("job-000000000001", "abc123", async (url, init) => ((seen = { url, init }), json(200, job())));
+  assert.equal(seen!.url, "/api/jobs/job-000000000001/approve");
+  assert.deepEqual(JSON.parse(seen!.init!.body as string), { confirm: true, contentHash: "abc123" });
+  assert.equal(r.ok, true);
+  assert.match(r.message, /模擬/);
+  assert.doesNotMatch(r.message, /已發布/);
+  const changed = await approveJob("x", "old", async () => json(409, { error: "內容和你核准時看到的不一樣，鎖沒有打開。請重新檢視再核准。" }));
+  assert.equal(changed.ok, false);
+  assert.match(changed.message, /鎖沒有打開/);
+  assert.equal((await approveJob("x", "h", async () => { throw new Error("x"); })).ok, false);
+});
+
+test("loadSpend returns the snapshot as is (null cap stays null) and null when unreadable", async () => {
+  const snap = { date: "2026-12-12", totalNtd: 0, capNtd: null, source: "本機帳本", status: "ok" };
+  const got = await loadSpend(async () => json(200, snap));
+  assert.deepEqual(got, snap);
+  assert.equal(got!.capNtd, null);
+  assert.equal(await loadSpend(async () => json(500, {})), null);
+  assert.equal(await loadSpend(async () => json(200, { nope: 1 })), null);
+  assert.equal(await loadSpend(async () => { throw new Error("x"); }), null);
+});
+
+test("applyJob: two copies with the same updatedAt never go backwards in status (P2-b review point 3)", () => {
+  const at = "2026-12-12T04:05:00.000Z";
+  const running = job({ status: "running", updatedAt: at });
+  const done = job({ status: "waitingReview", updatedAt: at });
+  const late = applyJob(applyJob([], done), running); // the older step arrives last
+  assert.equal(late[0]!.status, "waitingReview");
+  const inOrder = applyJob(applyJob([], running), done);
+  assert.equal(inOrder[0]!.status, "waitingReview");
+  // approval opens the lock at the same instant: AwaitingApproval -> WaitingReview is forward, accepted
+  const held = job({ status: "awaitingApproval", updatedAt: at });
+  assert.equal(applyJob([held], done)[0]!.status, "waitingReview");
+  // a finished job is not pulled back by a stale blocked/queued copy with the same time
+  const closed = job({ status: "delivered", updatedAt: at });
+  assert.equal(applyJob([closed], job({ status: "queued", updatedAt: at }))[0]!.status, "delivered");
+});
+
+test("jobLabel follows the stage, says 已歸檔 for archived and uses the server's simulated sentence after approval", () => {
+  assert.equal(jobLabel(job({ status: "running", stage: "editing" })).label, "剪輯中");
+  assert.equal(jobLabel(job({ status: "running", stage: "design" })).label, "製作圖文中");
+  assert.equal(jobLabel(job({ status: "running", stage: "mystery" })).label, "處理中");
+  assert.equal(jobLabel(job({ status: "awaitingApproval", stage: "publish" })).label, "等你核准");
+  assert.equal(jobLabel(job({ status: "delivered", stage: "archived" })).label, "已歸檔");
+  const approved = jobLabel(job({
+    status: "waitingReview",
+    stage: "publish",
+    approval: { utc: "2026-12-12T04:00:00.000Z", approvedBy: "human", simulated: true, label: "已核准（模擬，未實際發布）" },
+  }));
+  assert.equal(approved.label, "已核准（模擬，未實際發布）");
+  assert.doesNotMatch(approved.label, /已發布/);
+  assert.equal(jobLabel(job({ status: "blocked" })).label, "已擋下");
+});
+
+test("deliverTargets mirrors the handoff graph and offers nothing from the archive or to a stranger", () => {
+  assert.deepEqual(deliverTargets("editor-bear"), ["design-bear", "publish-bear"]);
+  assert.deepEqual(deliverTargets("design-bear"), ["publish-bear"]);
+  assert.deepEqual(deliverTargets("publish-bear"), ["support-bear"]);
+  assert.deepEqual(deliverTargets("support-bear"), ["archive"]);
+  assert.deepEqual(deliverTargets("archive"), []);
+  assert.deepEqual(deliverTargets("nobody"), []);
+});
+
+test("previewOf also finds a video the job inherited from an earlier bear", () => {
+  const inherited = [{ fromBearId: "editor-bear", name: "preview.mp4", contentType: "video/mp4", bytes: 9, url: "/api/jobs/job-000000000001/artifacts/preview.mp4" }];
+  const design = job({ status: "waitingReview", bearId: "design-bear", stage: "design", inherited });
+  assert.equal(previewOf(design)!.name, "preview.mp4");
+});
+
+test("loadJobs without a bear asks for every job", async () => {
+  let url = "";
+  await loadJobs(undefined, async (u) => ((url = u), json(200, [])));
+  assert.equal(url, "/api/jobs");
 });

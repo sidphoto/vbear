@@ -1,5 +1,7 @@
 using VBear.Agents;
+using VBear.Core.Handoff;
 using VBear.Core.Jobs;
+using VBear.Data.Guard;
 using VBear.Data.Jobs;
 
 namespace VBear.Host.Tests;
@@ -21,11 +23,15 @@ public sealed class OrchestratorTests : IDisposable
         public Task<bool> BearStartedAsync(string bearId, CancellationToken ct) { lock (Log) Log.Add($"start:{bearId}:{AllowStart}"); return Task.FromResult(AllowStart); }
         public Task BearFinishedAsync(string bearId, bool success, CancellationToken ct) { lock (Log) Log.Add($"finish:{bearId}:{success}"); return Task.CompletedTask; }
         public Task JobChangedAsync(Job job, CancellationToken ct) { lock (Log) Log.Add($"job:{job.Status}"); return Task.CompletedTask; }
+        public Task HandoffRequestedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"handoff:{from}>{to}"); return Task.CompletedTask; }
+        public Task HandoffArrivedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"arrived:{from}>{to}"); return Task.CompletedTask; }
+        public Task GuardBlockedAsync(Job job, string reason, GuardKind kind, CancellationToken ct) { lock (Log) Log.Add($"guard:{kind}"); return Task.CompletedTask; }
     }
 
-    private sealed class LambdaRunner(Func<AgentRunRequest, Task<IReadOnlyList<ProducedFile>>> run) : IAgentRunner
+    private sealed class LambdaRunner(Func<AgentRunRequest, Task<IReadOnlyList<ProducedFile>>> run, decimal? cost = 0m) : IAgentRunner
     {
         public int Calls;
+        public decimal? EstimateCostNtd(AgentRunRequest request) => cost;
         public Task<IReadOnlyList<ProducedFile>> RunAsync(AgentRunRequest request, CancellationToken ct)
         {
             Interlocked.Increment(ref Calls);
@@ -40,8 +46,20 @@ public sealed class OrchestratorTests : IDisposable
         return store.Commit(upload, bearId, "clip.mp4", ".mp4");
     }
 
-    private Orchestrator Make(JobStore store, IAgentRunner? runner = null) =>
-        new(store, new Dictionary<string, IAgentRunner> { ["editor-bear"] = runner ?? new FakeEditorRunner(TimeSpan.Zero) }, _sink);
+    private SpendGuard Guard(decimal? cap = null) => new(_home, cap);
+
+    private Orchestrator Make(JobStore store, IAgentRunner? runner = null, SpendGuard? guard = null) =>
+        new(store, new Dictionary<string, IAgentRunner> { ["editor-bear"] = runner ?? new FakeEditorRunner(TimeSpan.Zero) }, _sink, guard ?? Guard());
+
+    /// <summary>An orchestrator with the real fake runners for every bear, as the host wires it.</summary>
+    private Orchestrator MakeAll(JobStore store, SpendGuard? guard = null) =>
+        new(store, new Dictionary<string, IAgentRunner>
+        {
+            ["editor-bear"] = new FakeEditorRunner(TimeSpan.Zero),
+            ["design-bear"] = new FakePassThroughRunner("design-bear", TimeSpan.Zero),
+            ["publish-bear"] = new FakePassThroughRunner("publish-bear", TimeSpan.Zero),
+            ["support-bear"] = new FakePassThroughRunner("support-bear", TimeSpan.Zero),
+        }, _sink, guard ?? Guard());
 
     [Fact]
     public async Task Fake_runner_takes_a_job_from_queued_to_waiting_review_with_a_registered_preview()
@@ -220,6 +238,7 @@ public sealed class OrchestratorTests : IDisposable
 
     private sealed class BlockingRunner(TaskCompletionSource started) : IAgentRunner
     {
+        public decimal? EstimateCostNtd(AgentRunRequest request) => 0m;
         public async Task<IReadOnlyList<ProducedFile>> RunAsync(AgentRunRequest request, CancellationToken ct)
         {
             started.SetResult();
@@ -244,6 +263,256 @@ public sealed class OrchestratorTests : IDisposable
 
         Assert.Equal(JobStatus.Running, store.Get(job.Id)!.Status);   // not marked failed by a shutdown
         Assert.DoesNotContain(_sink.Log, l => l.StartsWith("finish")); // and the bear is not told it finished
+    }
+
+    // ---- Phase 3 (P3-a): handoff, approval lock, spend stop ----
+
+    private async Task<Job> HandTo(Orchestrator orch, JobStore store, string jobId, string to)
+    {
+        var from = store.Get(jobId)!.Owner;
+        var (outcome, _) = await orch.DeliverAsync(jobId, to, CancellationToken.None);
+        Assert.Equal(DeliverOutcome.Accepted, outcome);
+        await orch.ProcessAsync(jobId, CancellationToken.None, from);
+        return store.Get(jobId)!;
+    }
+
+    [Fact]
+    public async Task Deliver_hands_the_job_on_by_reference_and_the_next_bears_runner_runs()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = MakeAll(store);
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        _sink.Log.Clear();
+
+        var (outcome, queued) = await orch.DeliverAsync(job.Id, "design-bear", CancellationToken.None);
+        Assert.Equal(DeliverOutcome.Accepted, outcome);
+        Assert.Equal((JobStatus.Queued, "design-bear", "design"), (queued!.Status, queued.Owner, queued.CurrentStage));
+        var entry = Assert.Single(queued.History);
+        Assert.Equal(("editor-bear", "design-bear", "human"), (entry.From, entry.To, entry.ApprovedBy));
+        Assert.Empty(queued.Artifacts);
+        var carried = Assert.Single(queued.Inherited);
+        Assert.Equal((job.Id, "editor-bear", "preview.mp4"), (carried.SourceJobId, carried.FromBearId, carried.Artifact.Name));
+        // the big file is referenced, not copied: still the one file in output/
+        Assert.Equal(["preview.mp4"], Directory.GetFiles(store.OutputDirectory(job.Id)).Select(Path.GetFileName));
+        Assert.NotNull(store.ResolveArtifact(job.Id, "preview.mp4")); // and still served
+
+        await orch.ProcessAsync(job.Id, CancellationToken.None, "editor-bear");
+        var done = store.Get(job.Id)!;
+        Assert.Equal(JobStatus.WaitingReview, done.Status);
+        Assert.Equal(["design-result.json"], done.Artifacts.Select(a => a.Name));
+        Assert.Equal(
+            ["handoff:editor-bear>design-bear", "job:Queued", "arrived:editor-bear>design-bear", "start:design-bear:True", "job:Running", "finish:design-bear:True", "job:WaitingReview"],
+            _sink.Log);
+        Assert.Contains("preview.mp4", File.ReadAllText(store.ResolveArtifact(job.Id, "design-result.json")!.Path)); // it was handed the editor's file
+    }
+
+    [Fact]
+    public async Task Deliver_refuses_a_job_that_is_not_waiting_for_review_an_edge_that_does_not_exist_and_unknown_jobs()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = MakeAll(store);
+
+        Assert.Equal(DeliverOutcome.WrongState, (await orch.DeliverAsync(job.Id, "design-bear", CancellationToken.None)).Outcome); // still Queued
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        var before = store.Get(job.Id)!;
+        foreach (var bad in new[] { "support-bear", "editor-bear", "archive", "nobody", "../x" })
+            Assert.Equal(DeliverOutcome.IllegalTarget, (await orch.DeliverAsync(job.Id, bad, CancellationToken.None)).Outcome);
+        Assert.Equal(DeliverOutcome.NotFound, (await orch.DeliverAsync("job-ffffffffffff", "design-bear", CancellationToken.None)).Outcome);
+        Assert.Equal(before.UpdatedAt, store.Get(job.Id)!.UpdatedAt); // nothing moved
+        Assert.Empty(store.Get(job.Id)!.History);
+    }
+
+    [Fact]
+    public async Task Publish_work_stops_at_the_approval_lock_and_cannot_be_delivered_until_approved()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = MakeAll(store);
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        _sink.Log.Clear();
+        var held = await HandTo(orch, store, job.Id, "publish-bear");
+
+        Assert.Equal(JobStatus.AwaitingApproval, held.Status);
+        Assert.Null(held.Approval);
+        Assert.Contains("guard:Approval", _sink.Log);
+        Assert.DoesNotContain(Directory.GetFiles(store.OutputDirectory(job.Id)), f => f.EndsWith("publish-plan.json"));
+        Assert.Equal(DeliverOutcome.WrongState, (await orch.DeliverAsync(job.Id, "support-bear", CancellationToken.None)).Outcome);
+        // the state table itself refuses the shortcuts
+        Assert.Throws<InvalidJobTransitionException>(() => JobRules.Transition(held with { Status = JobStatus.Running }, JobStatus.WaitingReview, DateTimeOffset.UtcNow, artifacts: []));
+        Assert.Throws<InvalidJobTransitionException>(() => JobRules.Transition(held, JobStatus.WaitingReview, DateTimeOffset.UtcNow, artifacts: []));
+    }
+
+    private async Task<(JobStore Store, Orchestrator Orch, Job Held)> HeldAtTheLock()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = MakeAll(store);
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        return (store, orch, await HandTo(orch, store, job.Id, "publish-bear"));
+    }
+
+    [Fact]
+    public async Task Approval_with_the_right_hash_writes_only_a_simulated_publish_plan_and_opens_delivery()
+    {
+        var (store, orch, held) = await HeldAtTheLock();
+        var approvals = new ApprovalService(store, _sink);
+        var filesBefore = Directory.GetFiles(store.OutputDirectory(held.Id)).Select(Path.GetFileName).OrderBy(n => n).ToList();
+
+        var (outcome, approved) = await approvals.ApproveAsync(held.Id, ApprovalGate.ContentHash(held), CancellationToken.None);
+        Assert.Equal(ApproveOutcome.Approved, outcome);
+        Assert.Equal(JobStatus.WaitingReview, approved!.Status);
+        Assert.Equal(("human", true), (approved.Approval!.ApprovedBy, approved.Approval.Simulated));
+        var filesAfter = Directory.GetFiles(store.OutputDirectory(held.Id)).Select(Path.GetFileName).OrderBy(n => n).ToList();
+        Assert.Equal(filesBefore.Append("publish-plan.json").OrderBy(n => n), filesAfter); // the one new file, nothing else
+        var plan = System.Text.Json.JsonDocument.Parse(File.ReadAllText(store.ResolveArtifact(held.Id, "publish-plan.json")!.Path)).RootElement;
+        Assert.True(plan.GetProperty("simulated").GetBoolean());
+        Assert.Equal("已核准（模擬，未實際發布）", plan.GetProperty("status").GetString());
+        Assert.DoesNotContain("已發布", File.ReadAllText(store.ResolveArtifact(held.Id, "publish-plan.json")!.Path));
+        Assert.Equal("instagram", plan.GetProperty("platforms")[0].GetString());
+
+        Assert.Equal(DeliverOutcome.Accepted, (await orch.DeliverAsync(held.Id, "support-bear", CancellationToken.None)).Outcome);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0000")]
+    public async Task Approval_with_a_missing_or_wrong_hash_does_not_open_the_lock(string? hash)
+    {
+        var (store, _, held) = await HeldAtTheLock();
+        _sink.Log.Clear();
+        var (outcome, job) = await new ApprovalService(store, _sink).ApproveAsync(held.Id, hash, CancellationToken.None);
+
+        Assert.Equal(ApproveOutcome.HashMismatch, outcome);
+        Assert.Equal(JobStatus.AwaitingApproval, job!.Status);
+        Assert.Null(store.Get(held.Id)!.Approval);
+        Assert.DoesNotContain(Directory.GetFiles(store.OutputDirectory(held.Id)), f => f.EndsWith("publish-plan.json"));
+        Assert.Contains("guard:Approval", _sink.Log);
+    }
+
+    [Fact]
+    public async Task Approval_after_the_content_changed_on_disk_does_not_open_the_lock()
+    {
+        var (store, _, held) = await HeldAtTheLock();
+        var hashSeenByTheHuman = ApprovalGate.ContentHash(held);
+        // somebody edits the draft after the human looked at it, keeping its size
+        var draft = store.ResolveArtifact(held.Id, "publish-draft.json")!.Path;
+        var text = File.ReadAllText(draft);
+        File.WriteAllText(draft, text.Replace("instagram", "xxxxxxxxx"));
+
+        var (outcome, _) = await new ApprovalService(store, _sink).ApproveAsync(held.Id, hashSeenByTheHuman, CancellationToken.None);
+        Assert.Equal(ApproveOutcome.ContentChanged, outcome);
+        Assert.Equal(JobStatus.AwaitingApproval, store.Get(held.Id)!.Status);
+    }
+
+    [Fact]
+    public async Task Approval_only_works_on_a_job_waiting_at_the_lock()
+    {
+        var (store, _, held) = await HeldAtTheLock();
+        var approvals = new ApprovalService(store, _sink);
+        await approvals.ApproveAsync(held.Id, ApprovalGate.ContentHash(held), CancellationToken.None);
+        Assert.Equal(ApproveOutcome.WrongState, (await approvals.ApproveAsync(held.Id, ApprovalGate.ContentHash(held), CancellationToken.None)).Outcome); // twice
+        Assert.Equal(ApproveOutcome.NotFound, (await approvals.ApproveAsync("job-ffffffffffff", "x", CancellationToken.None)).Outcome);
+        var plain = Upload(store);
+        Assert.Equal(ApproveOutcome.WrongState, (await approvals.ApproveAsync(plain.Id, ApprovalGate.ContentHash(plain), CancellationToken.None)).Outcome); // not a publish job
+    }
+
+    [Fact]
+    public void The_publish_and_approval_code_references_no_network_assemblies()
+    {
+        foreach (var assembly in new[] { typeof(Orchestrator).Assembly, typeof(ApprovalGate).Assembly })
+        {
+            var names = assembly.GetReferencedAssemblies().Select(a => a.Name).ToList();
+            Assert.DoesNotContain("System.Net.Http", names);
+            Assert.DoesNotContain("System.Net.Sockets", names);
+            Assert.DoesNotContain("System.Net.WebClient", names);
+        }
+    }
+
+    [Fact]
+    public async Task The_whole_line_runs_to_the_archive_and_a_closed_job_cannot_move_again()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = MakeAll(store);
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        await HandTo(orch, store, job.Id, "design-bear");
+        var held = await HandTo(orch, store, job.Id, "publish-bear");
+        await new ApprovalService(store, _sink).ApproveAsync(job.Id, ApprovalGate.ContentHash(held), CancellationToken.None);
+        await HandTo(orch, store, job.Id, "support-bear");
+        var (outcome, closed) = await orch.DeliverAsync(job.Id, "archive", CancellationToken.None);
+
+        Assert.Equal(DeliverOutcome.Accepted, outcome);
+        Assert.Equal((JobStatus.Delivered, "archived"), (closed!.Status, closed.CurrentStage));
+        Assert.Equal(["design-bear", "publish-bear", "support-bear", "archive"], closed.History.Select(h => h.To));
+        Assert.Equal(["editor-bear", "design-bear", "publish-bear", "support-bear"], closed.History.Select(h => h.From));
+        Assert.Equal(DeliverOutcome.WrongState, (await orch.DeliverAsync(job.Id, "design-bear", CancellationToken.None)).Outcome);
+        Assert.Contains("arrived:support-bear>archive", _sink.Log);
+    }
+
+    [Fact]
+    public async Task A_cost_above_zero_with_no_cap_set_blocks_the_job_and_the_runner_never_runs()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var runner = new LambdaRunner(_ => throw new InvalidOperationException("must not run"), cost: 5m);
+        await Make(store, runner, Guard(cap: null)).ProcessAsync(job.Id, CancellationToken.None);
+
+        var blocked = store.Get(job.Id)!;
+        Assert.Equal(JobStatus.Blocked, blocked.Status);
+        Assert.Contains("上限", blocked.Error);
+        Assert.Equal(0, runner.Calls);
+        Assert.Equal(["job:Blocked", "guard:Spend"], _sink.Log); // the bear never started
+    }
+
+    [Fact]
+    public async Task An_unknown_cost_blocks_and_a_zero_cost_runs_and_is_written_down_as_zero()
+    {
+        var store = new JobStore(_home);
+        var unknown = Upload(store);
+        await Make(store, new LambdaRunner(_ => throw new InvalidOperationException(), cost: null)).ProcessAsync(unknown.Id, CancellationToken.None);
+        Assert.Equal(JobStatus.Blocked, store.Get(unknown.Id)!.Status);
+
+        var free = Upload(store);
+        var guard = Guard();
+        await Make(store, guard: guard).ProcessAsync(free.Id, CancellationToken.None);
+        Assert.Equal(JobStatus.WaitingReview, store.Get(free.Id)!.Status);
+        Assert.Equal(0m, guard.Today().TotalNtd);
+        Assert.Contains(free.Id, File.ReadAllText(guard.LedgerPath(DateTimeOffset.UtcNow)));
+    }
+
+    [Fact]
+    public async Task A_runner_whose_estimate_throws_is_treated_as_unknown_cost_and_blocked()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        await Make(store, new ThrowingEstimateRunner()).ProcessAsync(job.Id, CancellationToken.None);
+        Assert.Equal(JobStatus.Blocked, store.Get(job.Id)!.Status);
+    }
+
+    private sealed class ThrowingEstimateRunner : IAgentRunner
+    {
+        public decimal? EstimateCostNtd(AgentRunRequest request) => throw new InvalidOperationException("cannot tell");
+        public Task<IReadOnlyList<ProducedFile>> RunAsync(AgentRunRequest request, CancellationToken ct) => throw new InvalidOperationException();
+    }
+
+    [Fact]
+    public async Task A_job_that_would_pass_the_cap_is_blocked()
+    {
+        var store = new JobStore(_home);
+        var guard = Guard(cap: 10m);
+        var first = Upload(store);
+        await Make(store, new LambdaRunner(r => { File.Copy(r.InputPath, Path.Combine(r.OutputDirectory, "preview.mp4")); return Task.FromResult<IReadOnlyList<ProducedFile>>([new ProducedFile("preview.mp4")]); }, cost: 6m), guard)
+            .ProcessAsync(first.Id, CancellationToken.None);
+        Assert.Equal(JobStatus.WaitingReview, store.Get(first.Id)!.Status);
+
+        var second = Upload(store);
+        await Make(store, new LambdaRunner(_ => throw new InvalidOperationException(), cost: 6m), guard).ProcessAsync(second.Id, CancellationToken.None);
+        Assert.Equal(JobStatus.Blocked, store.Get(second.Id)!.Status);
+        Assert.Contains("超過上限", store.Get(second.Id)!.Error);
+        Assert.Equal(6m, guard.Today().TotalNtd);
     }
 
     private static async Task WaitFor(Func<bool> condition)

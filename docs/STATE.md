@@ -135,7 +135,21 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 4. `JobStore` 讀到壞掉的 `job.json` 時，記警告或把檔案標成 `.corrupt`。
 5. `EditkinLocator` 直接回傳 `realLauncher`（真實路徑），消除檢查與使用之間的 TOCTOU 空窗。
 
-## Phase 3～4：未開始
+## Phase 3：進行中
+
+### P3-a 實作結果（2026-12-12 審查員第 1 輪 PASS，request 13c1e18d，無必修；本機 commit，未 push）
+- 目標：剪輯熊→圖文熊→發布熊→客服熊→歸檔變成有規則、有存檔、fail-closed 的流水線；`POST /api/jobs/{id}/deliver` 從 501 變成真的交接。全部是假執行器、成本 0，沒有任何網路、發文或付費 AI。
+- 後端：`VBear.Core/Handoff`（`HandoffGraph` 五條允許邊、`BearRole`、`ApprovalGate`）、`VBear.Data/Guard/SpendGuard`（`$VBEAR2_HOME/ledger/spend-<日>.json`）、`VBear.Agents`（`Orchestrator` 重寫、`ApprovalService`、`FakePassThroughRunner`、`IAgentRunner.EstimateCostNtd`）。`Job` 增 `OwnerBearId`／`Stage`／`History`／`Inherited`／`Approval`，狀態增 `AwaitingApproval`、`Blocked`；舊 `job.json` 讀得進來（有測試）。
+- REST：`POST /api/jobs/{id}/deliver`（202／400／403／404／409）、`POST /api/jobs/{id}/approve`（200／400／403／404／409）、`GET /api/guard/spend`。SignalR：`HandoffRequested`、`GuardBlocked`，沿用 `JobChanged`。事件表已與 C# record、`contracts.ts` 對齊。
+- 前端：工位標籤依各熊持有的工作顯示（發布熊「等你核准」、核准後「已核准（模擬，未實際發布）」、歸檔「已歸檔」）；工作台「交付下一位」依交接圖列出可交的熊；`approveJob`／`loadSpend` 已寫進 `api.ts` 並有測試，核准按鈕與花費 HUD 留給 P3-c／P3-d。
+- P2-b 審查 5 點：(1) 上限 <1 MB 顯示 KB／bytes；(2) 416 無效 Range 測試；(3) `jobs.ts` 同 `updatedAt` 依狀態權重；(4) 壞 `job.json` 警告並改名 `.corrupt-<utc>`；(5) `EditkinLocator` 直接回 `realLauncher`。各有測試。
+- 整窗截圖（Photino，暫存 VBEAR2_HOME，用 curl 上傳與呼叫 deliver／approve）：`docs/evidence/p3a-1-editor-waiting-review.png`、`p3a-2-publish-awaiting-approval.png`、`p3a-3-publish-approved-simulated.png`。
+- 已知限制／誠實註記：(1) 抵達只是固定延遲（`Studio:Jobs:HandoffDelayMs`），沒有走位動畫，P3-b 才做；延遲在假 `TimeProvider` 下沒有單元測試（沒有可推進計時器的假時鐘，又不能加套件），由整合測試用真時鐘驗證。(2) `Blocked` 目前是終點，被擋下的工作不能重跑。(3) 核准按鈕沒有 UI，截圖是用 curl 呼叫 approve；PublishWorkbench 在 P3-c。(4) HUD「今日花費」仍是「未知」，P3-d 才接帳本。(5) 熊的氣泡在發布熊等核准時仍是通用的「！完成」（熊狀態沿用 WaitingReview），文字以工位標籤為準。(6) 沒有真的 Editkin 連線。(7) 全域一次只跑一個工作。
+
+### P3-b：走道交接動畫與「收到！」（2026-12-12 派工）
+- 併入審查員 P3-a 四點建議：(a) 可推進的測試用 `TimeProvider`（只用 BCL）取代真實等待；(b) 核准前的重算雜湊也涵蓋 `Inherited` 中有 `Sha256` 的上游成品；(c) `RegisterArtifacts` 拒絕與 `Inherited` 同名的成品；(d) 帳本測試不直接用 `DateTime.Now` 組檔名。
+
+## Phase 4：未開始
 
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。

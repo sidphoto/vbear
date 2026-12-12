@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EditkinState, JobView } from "./../contracts";
 import { deliverJob, loadEditkin } from "./api";
-import { editkinButton, jobStatusText, latestJob, previewOf } from "./jobs";
+import { deliverTargets, editkinButton, jobLabel, latestJob, previewOf } from "./jobs";
 
 interface Props {
   bearId: string;
@@ -11,6 +11,10 @@ interface Props {
   onPickFile: (file: File) => void;
   /** Text about the upload in flight or the last upload problem. */
   feedMessage: { tone: "info" | "error"; text: string } | null;
+  /** The display name of a bear, for the 「交付給」 choices. */
+  nameOf: (bearId: string) => string;
+  /** The server accepted a handoff: the page closes the workbench and says where the job went. */
+  onDelivered: (toBearId: string) => void;
   onClose: () => void;
 }
 
@@ -21,11 +25,12 @@ const timeText = (iso: string) => {
 
 /**
  * The editor bear's workbench: the newest job, a player for its preview, and the buttons. 「在 Editkin 精修」 stays off
- * unless the P2-a probe says Editkin is ready, and says why. 「交付下一位」 only asks the server (a skeleton until Phase 3).
+ * unless the P2-a probe says Editkin is ready, and says why. 「交付下一位」 offers the bears the handoff graph allows and asks the server; the server has the last word.
  */
-export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, onClose }: Props) {
+export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, nameOf, onDelivered, onClose }: Props) {
   const [editkin, setEditkin] = useState<EditkinState | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [target, setTarget] = useState<string>("");
   const closeRef = useRef<HTMLButtonElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -50,14 +55,18 @@ export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, onC
 
   const job = latestJob(jobs, bearId);
   const preview = previewOf(job);
-  const status = job ? jobStatusText(job.status) : null;
+  const status = job ? jobLabel(job) : null;
   const refine = editkinButton(editkin);
   const history = jobs.filter((j) => j.bearId === bearId && j.id !== job?.id).slice(0, 4);
 
+  const targets = job ? deliverTargets(job.bearId) : [];
+  const chosen = targets.includes(target) ? target : (targets[0] ?? "");
+
   async function deliver() {
-    if (!job) return;
-    const r = await deliverJob(job.id);
-    setNote(r.message);
+    if (!job || !chosen) return;
+    const r = await deliverJob(job.id, chosen);
+    if (r.ok) onDelivered(chosen);
+    else setNote(r.message);
   }
 
   return (
@@ -139,10 +148,25 @@ export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, onC
             </small>
           </span>
           <span className="action-with-reason">
-            <button type="button" disabled={job?.status !== "waitingReview"} onClick={() => void deliver()} data-testid="workbench-deliver">
-              交付下一位
-            </button>
-            <small className="reason">{job?.status === "waitingReview" ? "走動交接與核准鎖第 3 階段才會接上。" : "要有等你看的成品才能交付。"}</small>
+            <span className="deliver-line">
+              <select
+                value={chosen}
+                disabled={job?.status !== "waitingReview" || targets.length === 0}
+                onChange={(e) => setTarget(e.target.value)}
+                aria-label="交付給"
+                data-testid="workbench-target"
+              >
+                {targets.map((t) => (
+                  <option key={t} value={t}>{t === "archive" ? "歸檔" : nameOf(t)}</option>
+                ))}
+              </select>
+              <button type="button" disabled={job?.status !== "waitingReview" || !chosen} onClick={() => void deliver()} data-testid="workbench-deliver">
+                交付下一位
+              </button>
+            </span>
+            <small className="reason">
+              {job?.status === "waitingReview" ? "發布熊的工作要等你核准才會往下走，也不會真的發出去。" : "要有等你看的成品才能交付。"}
+            </small>
           </span>
         </div>
         {note && <p className="banner hint" role="status" data-testid="workbench-note">{note}</p>}
@@ -152,7 +176,7 @@ export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, onC
             {history.map((j) => (
               <li key={j.id}>
                 <span title={j.originalName}>{j.originalName}</span>
-                <span className={`job-chip tone-${jobStatusText(j.status).tone}`}>{jobStatusText(j.status).label}</span>
+                <span className={`job-chip tone-${jobLabel(j).tone}`}>{jobLabel(j).label}</span>
               </li>
             ))}
           </ul>

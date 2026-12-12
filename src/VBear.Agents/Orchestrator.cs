@@ -1,27 +1,39 @@
+using System.Security.Cryptography;
 using System.Threading.Channels;
+using VBear.Core.Handoff;
 using VBear.Core.Jobs;
+using VBear.Data.Guard;
 using VBear.Data.Jobs;
 
 namespace VBear.Agents;
 
+/// <summary>What <see cref="Orchestrator.DeliverAsync"/> decided.</summary>
+public enum DeliverOutcome { Accepted, NotFound, WrongState, IllegalTarget }
+
 /// <summary>
-/// Takes queued jobs one at a time and runs each with the runner for its bear. A <see cref="Channel{T}"/> is the queue;
-/// the stored job file is the truth, so after a restart queued jobs run again and jobs that were running are marked failed.
-/// One job at a time for the whole studio: enough for P2-b, and the point where per-bear lanes would be added later.
+/// Takes queued jobs one at a time and runs each with the runner for the bear that holds it. A <see cref="Channel{T}"/>
+/// is the queue; the stored job file is the truth, so after a restart queued jobs run again and jobs that were running
+/// are marked failed. Before a runner starts, the <see cref="SpendGuard"/> must say yes. A handoff puts the job back in
+/// the queue for the next bear; after <paramref name="handoffDelay"/> (the walk, in Phase 3 a fixed wait) that bear starts.
+/// One job at a time for the whole studio: enough for now, and the point where per-bear lanes would be added later.
 /// </summary>
 public sealed class Orchestrator(
     JobStore store,
     IReadOnlyDictionary<string, IAgentRunner> runners,
     IOrchestratorSink sink,
-    TimeProvider? clock = null)
+    SpendGuard guard,
+    TimeProvider? clock = null,
+    TimeSpan handoffDelay = default)
 {
-    private readonly Channel<string> _queue = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+    private sealed record WorkItem(string JobId, string? ArrivedFrom);
+
+    private readonly Channel<WorkItem> _queue = Channel.CreateUnbounded<WorkItem>(new UnboundedChannelOptions { SingleReader = true });
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     /// <summary>Raised when a job fails for a reason worth logging (the host wires this to its logger).</summary>
     public Action<string, Exception?>? OnProblem { get; set; }
 
-    public bool Enqueue(string jobId) => _queue.Writer.TryWrite(jobId);
+    public bool Enqueue(string jobId) => _queue.Writer.TryWrite(new WorkItem(jobId, null));
 
     /// <summary>Runs until <paramref name="ct"/> is cancelled.</summary>
     public async Task RunAsync(CancellationToken ct)
@@ -29,8 +41,8 @@ public sealed class Orchestrator(
         await RecoverAsync(ct);
         try
         {
-            await foreach (var id in _queue.Reader.ReadAllAsync(ct))
-                await ProcessAsync(id, ct);
+            await foreach (var item in _queue.Reader.ReadAllAsync(ct))
+                await ProcessAsync(item.JobId, ct, item.ArrivedFrom);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -48,15 +60,52 @@ public sealed class Orchestrator(
         }
     }
 
+    /// <summary>
+    /// Hands a reviewed job to the next bear. Only a job that is waiting for review, along an edge of
+    /// <see cref="HandoffGraph"/>, and (for publish work) already approved, is accepted; nothing is changed otherwise.
+    /// </summary>
+    public async Task<(DeliverOutcome Outcome, Job? Job)> DeliverAsync(string jobId, string toBearId, CancellationToken ct)
+    {
+        var from = "";
+        var outcome = DeliverOutcome.Accepted;
+        var updated = store.Update(jobId, current =>
+        {
+            if (current.Status != JobStatus.WaitingReview
+                || (BearRole.RequiresApprovalFor(current.Owner) && current.Approval is null))
+            {
+                outcome = DeliverOutcome.WrongState;
+                return current;
+            }
+            if (!HandoffGraph.IsAllowed(current.Owner, toBearId))
+            {
+                outcome = DeliverOutcome.IllegalTarget;
+                return current;
+            }
+            from = current.Owner;
+            return JobRules.Handoff(current, toBearId, _clock.GetUtcNow());
+        });
+        if (updated is null) return (DeliverOutcome.NotFound, null);
+        if (outcome != DeliverOutcome.Accepted) return (outcome, updated);
+
+        await sink.HandoffRequestedAsync(updated, from, toBearId, ct);
+        await sink.JobChangedAsync(updated, ct);
+        if (toBearId == HandoffGraph.Archive)
+            await sink.HandoffArrivedAsync(updated, from, toBearId, ct); // nobody to walk to
+        else
+            _queue.Writer.TryWrite(new WorkItem(jobId, from));
+        return (DeliverOutcome.Accepted, updated);
+    }
+
     /// <summary>Runs one job to its end. Public so tests can drive the queue step by step.</summary>
-    public async Task ProcessAsync(string jobId, CancellationToken ct)
+    public async Task ProcessAsync(string jobId, CancellationToken ct, string? arrivedFrom = null)
     {
         var job = store.Get(jobId);
         if (job is null || job.Status != JobStatus.Queued) return;
+        var owner = job.Owner;
 
-        if (!runners.TryGetValue(job.BearId, out var runner))
+        if (!runners.TryGetValue(owner, out var runner))
         {
-            await FailAsync(jobId, $"沒有負責 {job.BearId} 的執行器。", ct);
+            await FailAsync(jobId, $"沒有負責 {owner} 的執行器。", ct);
             return;
         }
         var inputPath = store.InputPath(job);
@@ -65,7 +114,37 @@ public sealed class Orchestrator(
             await FailAsync(jobId, "找不到上傳的檔案。", ct);
             return;
         }
-        if (!await sink.BearStartedAsync(job.BearId, ct))
+
+        if (arrivedFrom is not null)
+        {
+            // The sender is "walking" for a fixed time; then the job is at the receiver's desk.
+            if (handoffDelay > TimeSpan.Zero) await Task.Delay(handoffDelay, _clock, ct);
+            await sink.HandoffArrivedAsync(job, arrivedFrom, owner, ct);
+        }
+
+        var request = new AgentRunRequest(job, inputPath, store.OutputDirectory(jobId), UpstreamOf(job));
+        decimal? estimate;
+        try { estimate = runner.EstimateCostNtd(request); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            OnProblem?.Invoke($"job {jobId}: cost estimate failed", ex);
+            estimate = null; // unknown is a no
+        }
+        var decision = guard.Check(jobId, owner, estimate);
+        if (!decision.Allowed)
+        {
+            var reason = decision.Reason ?? "花費停損擋下這個工作。";
+            var blocked = store.Update(jobId, j =>
+                JobRules.CanTransition(j.Status, JobStatus.Blocked) ? JobRules.Transition(j, JobStatus.Blocked, _clock.GetUtcNow(), reason) : j);
+            if (blocked is not null)
+            {
+                await sink.JobChangedAsync(blocked, ct);
+                await sink.GuardBlockedAsync(blocked, reason, GuardKind.Spend, ct);
+            }
+            return;
+        }
+
+        if (!await sink.BearStartedAsync(owner, ct))
         {
             await FailAsync(jobId, "熊現在不能開工（可能正在走動交接）。", ct);
             return;
@@ -76,11 +155,17 @@ public sealed class Orchestrator(
 
         try
         {
-            var produced = await runner.RunAsync(new AgentRunRequest(running ?? job, inputPath, store.OutputDirectory(jobId)), ct);
+            var produced = await runner.RunAsync(request with { Job = running ?? job }, ct);
             var artifacts = RegisterArtifacts(jobId, produced);
-            var done = store.Update(jobId, j => JobRules.Transition(j, JobStatus.WaitingReview, _clock.GetUtcNow(), artifacts: artifacts));
-            await sink.BearFinishedAsync(job.BearId, success: true, ct);
-            if (done is not null) await sink.JobChangedAsync(done, ct);
+            var holdForApproval = BearRole.RequiresApprovalFor(owner);
+            var done = store.Update(jobId, j => JobRules.Transition(
+                j, holdForApproval ? JobStatus.AwaitingApproval : JobStatus.WaitingReview, _clock.GetUtcNow(), artifacts: artifacts));
+            await sink.BearFinishedAsync(owner, success: true, ct);
+            if (done is not null)
+            {
+                await sink.JobChangedAsync(done, ct);
+                if (holdForApproval) await sink.GuardBlockedAsync(done, ApprovalGate.AwaitingReason, GuardKind.Approval, ct);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -91,8 +176,18 @@ public sealed class Orchestrator(
         {
             OnProblem?.Invoke($"job {jobId} failed", ex);
             await FailAsync(jobId, "執行失敗：" + ex.GetType().Name, ct);
-            await sink.BearFinishedAsync(job.BearId, success: false, ct);
+            await sink.BearFinishedAsync(owner, success: false, ct);
         }
+    }
+
+    /// <summary>The files earlier bears left on the job, as paths a runner may read. Only real files in the output folder are listed.</summary>
+    private List<UpstreamFile> UpstreamOf(Job job)
+    {
+        var list = new List<UpstreamFile>();
+        foreach (var i in job.Inherited)
+            if (store.ResolveArtifact(job.Id, i.Artifact.Name) is { } resolved)
+                list.Add(new UpstreamFile(i.Artifact.Name, resolved.Path, i.FromBearId));
+        return list;
     }
 
     /// <summary>Only files the runner named, with a safe name, a known type, really inside the output folder, become artifacts.</summary>
@@ -109,10 +204,18 @@ public sealed class Orchestrator(
             if (!path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !info.Exists || info.LinkTarget is not null)
                 throw new InvalidDataException("成品不在輸出資料夾內。");
             if (list.Any(a => a.Name == file.Name)) continue;
-            list.Add(new Artifact(file.Name, contentType, info.Length));
+            list.Add(new Artifact(file.Name, contentType, info.Length, Sha256Of(path, info.Length)));
         }
         if (list.Count == 0) throw new InvalidDataException("執行器沒有產出任何成品。");
         return list;
+    }
+
+    /// <summary>Lower-case hex SHA-256 of a file up to <see cref="JobRules.HashLimitBytes"/>; null for a bigger one.</summary>
+    internal static string? Sha256Of(string path, long length)
+    {
+        if (length > JobRules.HashLimitBytes) return null;
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
     private async Task FailAsync(string jobId, string reason, CancellationToken ct)

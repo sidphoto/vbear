@@ -118,6 +118,8 @@ h1 { margin: 0; font-size: 1.35rem; }
 .desk-job.tone-attention { color: #ffd45e; }
 .desk-job.tone-ok { color: #7fe3a0; }
 .desk-job.tone-bad { color: #ff9a9a; }
+.deliver-line { display: inline-flex; gap: 6px; align-items: center; }
+.deliver-line select { background: #2b2a38; color: inherit; border: 1px solid #3a3850; border-radius: 8px; padding: 4px 6px; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(5, 6, 10, 0.66); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .modal { background: #1d1c28; color: inherit; border: 1px solid #3a3850; border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); width: min(760px, 100%); max-height: 100%; overflow: auto; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 12px; }

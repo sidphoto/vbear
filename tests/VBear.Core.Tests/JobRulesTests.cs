@@ -41,13 +41,14 @@ public class JobRulesTests
                 Assert.Equal(to, ex.To);
                 checkedPairs++;
             }
-        // 5 states x 5 targets = 25 pairs, 6 allowed.
-        Assert.Equal(19, checkedPairs);
+        // 7 states x 7 targets = 49 pairs, 11 allowed.
+        Assert.Equal(38, checkedPairs);
     }
 
     [Theory]
     [InlineData(JobStatus.Delivered)]
     [InlineData(JobStatus.Failed)]
+    [InlineData(JobStatus.Blocked)]
     public void Finished_states_have_no_way_out(JobStatus end) => Assert.Empty(JobRules.NextStates(end));
 
     [Fact]

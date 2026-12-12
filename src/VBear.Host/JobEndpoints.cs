@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using VBear.Agents;
 using VBear.Core.Bears;
+using VBear.Core.Handoff;
 using VBear.Core.Jobs;
+using VBear.Data.Guard;
 using VBear.Data.Jobs;
 
 namespace VBear.Host;
@@ -11,7 +13,17 @@ namespace VBear.Host;
 /// <summary>An artifact as the windows see it: the name and a URL, never a path.</summary>
 public sealed record ArtifactView(string Name, string ContentType, long Bytes, string Url);
 
-/// <summary>A job as the windows see it. The upload's own file name is shown, but only as text.</summary>
+/// <summary>An earlier bear's file the job still carries, with a URL like any artifact.</summary>
+public sealed record InheritedView(string FromBearId, string Name, string ContentType, long Bytes, string Url);
+
+/// <summary>The approval, as shown. <see cref="Label"/> is the one sentence every window must use.</summary>
+public sealed record ApprovalView(DateTimeOffset Utc, string ApprovedBy, bool Simulated, string Label);
+
+/// <summary>
+/// A job as the windows see it. The upload's own file name is shown, but only as text. <see cref="BearId"/> is the bear
+/// that holds the job now. <see cref="ContentHash"/> is set only while the job waits at the approval lock: it is what
+/// <c>POST /api/jobs/{id}/approve</c> must send back.
+/// </summary>
 public sealed record JobView(
     string Id,
     string BearId,
@@ -20,12 +32,28 @@ public sealed record JobView(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     string? Error,
-    IReadOnlyList<ArtifactView> Artifacts)
+    IReadOnlyList<ArtifactView> Artifacts,
+    string Stage,
+    IReadOnlyList<HandoffEntry> History,
+    IReadOnlyList<InheritedView> Inherited,
+    ApprovalView? Approval,
+    string? ContentHash)
 {
     public static JobView From(Job job) => new(
-        job.Id, job.BearId, job.OriginalName, job.Status, job.CreatedAt, job.UpdatedAt, job.Error,
-        [.. job.Artifacts.Select(a => new ArtifactView(a.Name, a.ContentType, a.Bytes, $"/api/jobs/{job.Id}/artifacts/{a.Name}"))]);
+        job.Id, job.Owner, job.OriginalName, job.Status, job.CreatedAt, job.UpdatedAt, job.Error,
+        [.. job.Artifacts.Select(a => new ArtifactView(a.Name, a.ContentType, a.Bytes, $"/api/jobs/{job.Id}/artifacts/{a.Name}"))],
+        job.CurrentStage,
+        job.History,
+        [.. job.Inherited.Select(i => new InheritedView(i.FromBearId, i.Artifact.Name, i.Artifact.ContentType, i.Artifact.Bytes, $"/api/jobs/{job.Id}/artifacts/{i.Artifact.Name}"))],
+        job.Approval is { } a ? new ApprovalView(a.Utc, a.ApprovedBy, a.Simulated, ApprovalGate.SimulatedLabel) : null,
+        job.Status == JobStatus.AwaitingApproval ? ApprovalGate.ContentHash(job) : null);
 }
+
+/// <summary>Body of <c>POST /api/jobs/{id}/deliver</c>.</summary>
+public sealed record DeliverRequest(string? ToBearId);
+
+/// <summary>Body of <c>POST /api/jobs/{id}/approve</c>. <see cref="Confirm"/> must be true; <see cref="ContentHash"/> is the one the job showed.</summary>
+public sealed record ApproveRequest(bool Confirm, string? ContentHash);
 
 /// <summary>REST endpoints for feeding videos to a bear and looking at the result.</summary>
 public static class JobEndpoints
@@ -39,9 +67,7 @@ public static class JobEndpoints
             IOptions<JobOptions> options, IOrchestratorSink sink) =>
         {
             // A page on another site can post to localhost without any preflight; only our own window may feed a bear.
-            if (request.Headers.Origin.Count > 0
-                && !(Uri.TryCreate(request.Headers.Origin.ToString(), UriKind.Absolute, out var origin) && StudioEndpoints.LoopbackNames.Contains(origin.Host)))
-                return StudioEndpoints.Error(403, "只接受來自本機辦公室畫面的上傳。");
+            if (IsForeignOrigin(request)) return StudioEndpoints.Error(403, "只接受來自本機辦公室畫面的上傳。");
 
             var bearId = request.Query["bear"].ToString();
             if (!roster.Summaries().Any(b => b.Id == bearId)) return StudioEndpoints.Error(404, $"找不到熊 {bearId}。");
@@ -52,7 +78,7 @@ public static class JobEndpoints
             if (extension is not (VideoSniffer.Mp4 or VideoSniffer.Mov)) return StudioEndpoints.Error(415, "只收 .mp4 和 .mov。");
 
             var max = Math.Max(1, options.Value.MaxUploadBytes);
-            if (request.ContentLength > max) return StudioEndpoints.Error(413, $"檔案超過上限 {max / (1024 * 1024)} MB。");
+            if (request.ContentLength > max) return StudioEndpoints.Error(413, $"檔案超過上限 {SizeText(max)}。");
             if (request.ContentLength == 0) return StudioEndpoints.Error(400, "沒有收到檔案內容。");
             // A chunked request has no Content-Length to check up front; cap what the server will read as well.
             if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } cap)
@@ -101,7 +127,7 @@ public static class JobEndpoints
                         {
                             await file.DisposeAsync();
                             store.Abort(upload);
-                            return StudioEndpoints.Error(413, $"檔案超過上限 {max / (1024 * 1024)} MB。");
+                            return StudioEndpoints.Error(413, $"檔案超過上限 {SizeText(max)}。");
                         }
                         await file.WriteAsync(buffer.AsMemory(0, read), ct);
                     }
@@ -127,7 +153,7 @@ public static class JobEndpoints
         app.MapGet("/api/jobs", (HttpRequest request, JobStore store) =>
         {
             var bear = request.Query["bear"].ToString();
-            var jobs = store.List().Where(j => bear.Length == 0 || j.BearId == bear).Take(20);
+            var jobs = store.List().Where(j => bear.Length == 0 || j.Owner == bear).Take(20);
             return Results.Ok(jobs.Select(JobView.From));
         });
 
@@ -145,13 +171,51 @@ public static class JobEndpoints
             return Results.File(artifact.Path, artifact.ContentType, enableRangeProcessing: true);
         });
 
-        // Skeleton: the walking handoff and the approval lock arrive in Phase 3. Until then the answer is always 501,
-        // so nothing can look delivered when it was not.
-        app.MapPost("/api/jobs/{id}/deliver", (string id, JobStore store) =>
+        // Hands a reviewed job to the next bear. 409: the job is not waiting for review (or publish work was never
+        // approved); 400: the target is not an edge of the handoff graph. Answers 202: the receiving bear starts after the walk.
+        app.MapPost("/api/jobs/{id}/deliver", async (string id, HttpRequest request, DeliverRequest? body, JobStore store, Orchestrator orchestrator) =>
         {
-            if (store.Get(id) is not { } job) return StudioEndpoints.Error(404, $"找不到工作 {id}。");
-            if (job.Status != JobStatus.WaitingReview) return StudioEndpoints.Error(409, "只有等待審查的工作可以交付。");
-            return StudioEndpoints.Error(501, "「交付下一位」還沒接上，第 3 階段才會做。");
+            if (IsForeignOrigin(request)) return StudioEndpoints.Error(403, "只接受本機辦公室畫面的請求。");
+            if (string.IsNullOrWhiteSpace(body?.ToBearId)) return StudioEndpoints.Error(400, "請用 toBearId 指定要交給誰。");
+            var (outcome, job) = await orchestrator.DeliverAsync(id, body.ToBearId, request.HttpContext.RequestAborted);
+            return outcome switch
+            {
+                DeliverOutcome.NotFound => StudioEndpoints.Error(404, $"找不到工作 {id}。"),
+                DeliverOutcome.WrongState => StudioEndpoints.Error(409, "只有等待審查的工作可以交付；發布熊的工作要先核准。"),
+                DeliverOutcome.IllegalTarget => StudioEndpoints.Error(400, $"不能把這個工作交給 {body.ToBearId}。"),
+                _ => Results.Json(JobView.From(job!), statusCode: 202),
+            };
         });
+
+        // The approval lock. Needs {"confirm": true, "contentHash": "..."}; there is no bulk or automatic approval.
+        app.MapPost("/api/jobs/{id}/approve", async (string id, HttpRequest request, ApproveRequest? body, ApprovalService approvals) =>
+        {
+            if (IsForeignOrigin(request)) return StudioEndpoints.Error(403, "只接受本機辦公室畫面的核准。");
+            if (body is not { Confirm: true }) return StudioEndpoints.Error(400, "核准需要明確確認：{\"confirm\": true, \"contentHash\": \"...\"}。");
+            var (outcome, job) = await approvals.ApproveAsync(id, body.ContentHash, request.HttpContext.RequestAborted);
+            return outcome switch
+            {
+                ApproveOutcome.NotFound => StudioEndpoints.Error(404, $"找不到工作 {id}。"),
+                ApproveOutcome.WrongState => StudioEndpoints.Error(409, "這個工作不在等待核准的狀態。"),
+                ApproveOutcome.HashMismatch or ApproveOutcome.ContentChanged =>
+                    StudioEndpoints.Error(409, "內容和你核准時看到的不一樣，鎖沒有打開。請重新檢視再核准。"),
+                ApproveOutcome.NoDraft => StudioEndpoints.Error(409, "找不到發布草稿，無法核准。"),
+                _ => Results.Ok(JobView.From(job!)),
+            };
+        });
+
+        // Today's money, from the local ledger. Null total = unknown (damaged ledger); null cap = not set.
+        app.MapGet("/api/guard/spend", (SpendGuard guard) => Results.Ok(guard.Today()));
     }
+
+    /// <summary>A page on another site can post to localhost without any preflight; only our own window may act.</summary>
+    internal static bool IsForeignOrigin(HttpRequest request) =>
+        request.Headers.Origin.Count > 0
+        && !(Uri.TryCreate(request.Headers.Origin.ToString(), UriKind.Absolute, out var origin) && StudioEndpoints.LoopbackNames.Contains(origin.Host));
+
+    /// <summary>A size for people: MB when it is at least 1 MB, otherwise KB, otherwise bytes (never "0 MB").</summary>
+    internal static string SizeText(long bytes) =>
+        bytes >= 1024 * 1024 ? $"{bytes / (1024 * 1024)} MB"
+        : bytes >= 1024 ? $"{bytes / 1024} KB"
+        : $"{bytes} bytes";
 }

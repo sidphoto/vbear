@@ -1,5 +1,6 @@
 using VBear.Agents;
 using VBear.Core.Bears;
+using VBear.Core.Handoff;
 using VBear.Core.Jobs;
 
 namespace VBear.Host;
@@ -37,6 +38,38 @@ public sealed class BearWorkSink(BearRoster roster, StudioNotifier notifier) : I
     }
 
     public Task JobChangedAsync(Job job, CancellationToken ct) => notifier.JobChangedAsync(JobView.From(job), ct);
+
+    /// <summary>The sender starts walking toward the receiver; windows hear about it. A sender that is not waiting for review (the app was restarted) just does not walk.</summary>
+    public async Task HandoffRequestedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct)
+    {
+        await notifier.HandoffRequestedAsync(new HandoffRequested(job.Id, fromBearId, toBearId, job.UpdatedAt), ct);
+        try
+        {
+            var sender = roster.Summaries().FirstOrDefault(b => b.Id == fromBearId);
+            if (sender?.State == BearState.WaitingReview)
+                await notifier.BearStateChangedAsync(roster.Transition(fromBearId, BearState.WalkingHandoff, anchorId: toBearId), ct);
+        }
+        catch (Exception ex) when (ex is InvalidBearTransitionException or KeyNotFoundException)
+        {
+        }
+    }
+
+    /// <summary>The job arrived: the sender stops walking. The receiver starts working through <see cref="BearStartedAsync"/>.</summary>
+    public async Task HandoffArrivedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct)
+    {
+        try
+        {
+            var sender = roster.Summaries().FirstOrDefault(b => b.Id == fromBearId);
+            if (sender?.State == BearState.WalkingHandoff)
+                await notifier.BearStateChangedAsync(roster.Transition(fromBearId, BearState.Idle), ct);
+        }
+        catch (Exception ex) when (ex is InvalidBearTransitionException or KeyNotFoundException)
+        {
+        }
+    }
+
+    public Task GuardBlockedAsync(Job job, string reason, GuardKind kind, CancellationToken ct) =>
+        notifier.GuardBlockedAsync(new GuardBlocked(job.Id, reason, kind), ct);
 }
 
 /// <summary>Runs the orchestrator's queue for the life of the host.</summary>

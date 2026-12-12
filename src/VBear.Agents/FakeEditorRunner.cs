@@ -8,6 +8,9 @@ public sealed class FakeEditorRunner(TimeSpan delay, TimeProvider? clock = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
+    /// <summary>Calls nothing that costs money.</summary>
+    public decimal? EstimateCostNtd(AgentRunRequest request) => 0m;
+
     public async Task<IReadOnlyList<ProducedFile>> RunAsync(AgentRunRequest request, CancellationToken ct)
     {
         if (delay > TimeSpan.Zero) await Task.Delay(delay, _clock, ct);

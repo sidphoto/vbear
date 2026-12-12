@@ -64,7 +64,7 @@ public sealed class EditkinLocatorTests : IDisposable
         Assert.Equal(EditkinLocateStatus.Found, r.Status);
         var i = r.Install!;
         Assert.Equal("1.2.3", i.Version);                          // short version wins over CFBundleVersion
-        Assert.Equal(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "launcher.mjs"), i.LauncherPath);
+        Assert.Equal(EditkinLocator.RealPath(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "launcher.mjs")), i.LauncherPath);
         Assert.Equal(Path.Combine(App, "Contents", "Resources", "runtime", "node"), i.NodePath);
         Assert.Equal("EDITKIN_AGENT_STATE_ROOT", i.StateEnvKey);
         Assert.False(i.AgentStateReady);
@@ -139,7 +139,10 @@ public sealed class EditkinLocatorTests : IDisposable
         File.CreateSymbolicLink(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "alias.mjs"), "launcher.mjs");
 
         var r = Locator().Locate();
-        Assert.Equal(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "alias.mjs"), r.Install!.LauncherPath);
+        // P2-b review point 5: what comes back is the real file that was checked, not the link's name.
+        var real = EditkinLocator.RealPath(Path.Combine(App, "Contents", "Resources", "agent-runtime-v3", "launcher.mjs"));
+        Assert.Equal(real, r.Install!.LauncherPath);
+        Assert.DoesNotContain("alias.mjs", r.Install.LauncherPath);
     }
 
     [Fact]

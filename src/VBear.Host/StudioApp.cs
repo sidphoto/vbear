@@ -6,8 +6,10 @@ using Microsoft.Extensions.Options;
 using VBear.Agents;
 using VBear.Core;
 using VBear.Core.Bears;
+using VBear.Core.Handoff;
 using VBear.Core.Jobs;
 using VBear.Data;
+using VBear.Data.Guard;
 using VBear.Data.Jobs;
 using VBear.Data.Studio;
 using VBear.Mcp;
@@ -98,19 +100,37 @@ public static class StudioApp
         // Feeding a bear: uploads are stored as JSON-described jobs under $VBEAR2_HOME/jobs, and one orchestrator runs
         // them with the runner for the bear. P2-b registers only the fake editor; the real one replaces it later.
         builder.Services.Configure<JobOptions>(builder.Configuration.GetSection("Studio:Jobs"));
+        builder.Services.Configure<GuardOptions>(builder.Configuration.GetSection("Studio:Guard"));
         builder.Services.AddSingleton(sp =>
-            new JobStore(Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable]),
-                sp.GetRequiredService<TimeProvider>()));
+        {
+            var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("VBear.Jobs");
+            return new JobStore(Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable]),
+                sp.GetRequiredService<TimeProvider>(), msg => log.LogWarning("{Message}", msg));
+        });
+        builder.Services.AddSingleton(sp =>
+        {
+            var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("VBear.Guard");
+            var home = Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable]);
+            return new SpendGuard(home, sp.GetRequiredService<IOptions<GuardOptions>>().Value.DailySpendCap, sp.GetRequiredService<TimeProvider>())
+            {
+                OnWarning = msg => log.LogWarning("{Message}", msg),
+            };
+        });
+        builder.Services.AddSingleton(sp => new ApprovalService(sp.GetRequiredService<JobStore>(), sp.GetRequiredService<IOrchestratorSink>(),
+            sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<IOrchestratorSink, BearWorkSink>();
         builder.Services.AddSingleton(sp =>
         {
-            var delay = TimeSpan.FromMilliseconds(Math.Max(0, sp.GetRequiredService<IOptions<JobOptions>>().Value.FakeDelayMs));
-            IReadOnlyDictionary<string, IAgentRunner> runners = new Dictionary<string, IAgentRunner>
-            {
-                [JobRules.BearIdForEditing] = new FakeEditorRunner(delay, sp.GetRequiredService<TimeProvider>()),
-            };
+            var jobs = sp.GetRequiredService<IOptions<JobOptions>>().Value;
+            var clock = sp.GetRequiredService<TimeProvider>();
+            var delay = TimeSpan.FromMilliseconds(Math.Max(0, jobs.FakeDelayMs));
+            // Every bear's runner is a fake that costs nothing. The editor has its own; the others share a placeholder
+            // until their own fake runners arrive.
+            var runners = new Dictionary<string, IAgentRunner> { [JobRules.BearIdForEditing] = new FakeEditorRunner(delay, clock) };
+            foreach (var role in BearRole.All.Where(r => r.BearId != JobRules.BearIdForEditing))
+                runners[role.BearId] = new FakePassThroughRunner(role.BearId, delay, clock);
             return new Orchestrator(sp.GetRequiredService<JobStore>(), runners, sp.GetRequiredService<IOrchestratorSink>(),
-                sp.GetRequiredService<TimeProvider>());
+                sp.GetRequiredService<SpendGuard>(), clock, TimeSpan.FromMilliseconds(Math.Max(0, jobs.HandoffDelayMs)));
         });
         builder.Services.AddHostedService<OrchestratorService>();
         // Uploads are limited to 10 MB of picture; leave room for the multipart framing around it.

@@ -16,7 +16,7 @@ public sealed record ResolvedArtifact(string Path, string ContentType, long Byte
 /// runner made in <c>output/</c>. Ids are generated here. A job exists only once its upload is complete and checked.
 /// SQLite is not used: the package is not approved yet (see docs/proposals).
 /// </summary>
-public sealed class JobStore(string home, TimeProvider? clock = null)
+public sealed class JobStore(string home, TimeProvider? clock = null, Action<string>? warn = null)
 {
     public const string JobFile = "job.json";
     public const string InputFolder = "input";
@@ -111,8 +111,11 @@ public sealed class JobStore(string home, TimeProvider? clock = null)
     {
         if (!JobRules.IsJobId(jobId) || !JobRules.IsArtifactName(name)) return null;
         var job = Get(jobId);
-        var artifact = job?.Artifacts.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal));
-        if (artifact is null) return null;
+        // The job's own files first, then the earlier bears' files it references. Both live in this job's output folder.
+        var artifact = job?.Artifacts.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal))
+            ?? job?.Inherited.Where(i => i.SourceJobId == jobId).Select(i => i.Artifact)
+                .FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.Ordinal));
+        if (artifact is null || !JobRules.IsArtifactName(artifact.Name)) return null;
 
         var outputFolder = Path.Combine(Root, jobId, OutputFolder);
         if (!FolderChainIsReal(outputFolder)) return null;
@@ -156,15 +159,46 @@ public sealed class JobStore(string home, TimeProvider? clock = null)
             // A job folder that is a link is somewhere else; it is not a job of ours.
             if (!FolderChainIsReal(Path.Combine(Root, id))) return null;
             var file = new FileInfo(path);
-            if (!file.Exists || file.LinkTarget is not null || file.Length > 1_000_000) return null;
+            if (!file.Exists || file.LinkTarget is not null) return null;
+            if (file.Length > 1_000_000) return SetAside(path, id, "太大");
             var job = JsonSerializer.Deserialize<Job>(File.ReadAllText(path), Json);
             // The folder name is the identity: a job.json that claims another id is not trusted.
-            return job is not null && job.Id == id && job.InputFile is ("source.mp4" or "source.mov") ? job : null;
+            if (job is null || job.Id != id || job.InputFile is not ("source.mp4" or "source.mov")) return SetAside(path, id, "內容不合法");
+            // A file written by an older build, or by hand, may hold nulls where the model expects lists.
+            return job with
+            {
+                History = job.History ?? [],
+                Inherited = job.Inherited ?? [],
+                Artifacts = job.Artifacts ?? [],
+            };
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        catch (JsonException)
+        {
+            return SetAside(path, id, "不是正確的 JSON");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// A job.json that cannot be trusted is never overwritten: it is renamed to <c>job.json.corrupt-&lt;utc&gt;</c> so a
+    /// person can look at it, a warning says so, and the job is treated as gone.
+    /// </summary>
+    private Job? SetAside(string path, string id, string why)
+    {
+        var aside = $"{path}.corrupt-{_clock.GetUtcNow().UtcDateTime:yyyyMMddTHHmmssfffZ}";
+        try
+        {
+            File.Move(path, aside);
+            warn?.Invoke($"工作 {id} 的 job.json {why}，已改名為 {Path.GetFileName(aside)}，這個工作不再列出。");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            warn?.Invoke($"工作 {id} 的 job.json {why}，而且無法改名保存。");
+        }
+        return null;
     }
 
     private void Write(Job job)

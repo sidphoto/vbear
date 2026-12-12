@@ -4,7 +4,12 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR.Client;
 using VBear.Core;
+using Microsoft.Extensions.DependencyInjection;
+using VBear.Agents;
 using VBear.Core.Bears;
+using VBear.Core.Handoff;
+using VBear.Core.Jobs;
+using VBear.Data.Guard;
 
 namespace VBear.Host.Tests;
 
@@ -12,12 +17,18 @@ public class JobEndpointTests
 {
     private static readonly JsonSerializerOptions Json = StudioJson.Create();
 
-    private static StudioFixture Fixture(int delayMs = 0, long? maxBytes = null) =>
-        new(settings: new Dictionary<string, string?>
+    private static StudioFixture Fixture(int delayMs = 0, long? maxBytes = null, int handoffMs = 0, decimal? cap = null,
+        Action<IServiceCollection>? services = null)
+    {
+        var settings = new Dictionary<string, string?>
         {
             ["Studio:Jobs:FakeDelayMs"] = delayMs.ToString(),
+            ["Studio:Jobs:HandoffDelayMs"] = handoffMs.ToString(),
             ["Studio:Jobs:MaxUploadBytes"] = (maxBytes ?? 50_000_000).ToString(),
-        });
+        };
+        if (cap is { } c) settings["Studio:Guard:DailySpendCap"] = c.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return new(settings: settings, services: services);
+    }
 
     private static byte[] Mp4(int extra = 200) => JobStoreBytes.Mp4(extra);
 
@@ -256,17 +267,80 @@ public class JobEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await fx.Client.GetAsync("/api/jobs/job-ffffffffffff")).StatusCode);
     }
 
+    // ---------------- P3-a: handoff, approval lock, spend guard ----------------
+
+    private static Task<HttpResponseMessage> Deliver(StudioFixture fx, string id, string? to, string? origin = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/jobs/{id}/deliver")
+        {
+            Content = to is null ? null : JsonContent.Create(new { toBearId = to }),
+        };
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        return fx.Client.SendAsync(request);
+    }
+
+    private static Task<HttpResponseMessage> Approve(StudioFixture fx, string id, object? body, string? origin = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/jobs/{id}/approve")
+        {
+            Content = body is null ? null : JsonContent.Create(body),
+        };
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        return fx.Client.SendAsync(request);
+    }
+
+    private static async Task<JobView> Reviewed(StudioFixture fx, string name = "clip.mp4")
+    {
+        var created = await StudioFixture.Read<JobView>(await Upload(fx, name, Mp4()));
+        return await WaitForStatus(fx, created.Id, JobStatus.WaitingReview);
+    }
+
+    private static async Task<JobView> Get(StudioFixture fx, string id) =>
+        (await fx.Client.GetFromJsonAsync<JobView>($"/api/jobs/{id}", Json))!;
+
+    private static string OutputDir(StudioFixture fx, string id) => Path.Combine(fx.Home, "jobs", id, "output");
+
     [Fact]
-    public async Task Deliver_is_a_skeleton_that_answers_501_for_a_reviewed_job_and_never_changes_it()
+    public async Task Deliver_hands_the_job_to_the_next_bear_who_runs_it_and_the_old_file_stays_available()
     {
         using var fx = Fixture();
-        var created = await StudioFixture.Read<JobView>(await Upload(fx, "clip.mp4", Mp4()));
-        await WaitForStatus(fx, created.Id, VBear.Core.Jobs.JobStatus.WaitingReview);
+        var job = await Reviewed(fx);
 
-        var response = await fx.Client.PostAsync($"/api/jobs/{created.Id}/deliver", null);
-        Assert.Equal(HttpStatusCode.NotImplemented, response.StatusCode);
-        Assert.Equal(VBear.Core.Jobs.JobStatus.WaitingReview, (await fx.Client.GetFromJsonAsync<JobView>($"/api/jobs/{created.Id}", Json))!.Status);
-        Assert.Equal(HttpStatusCode.NotFound, (await fx.Client.PostAsync("/api/jobs/job-ffffffffffff/deliver", null)).StatusCode);
+        var response = await Deliver(fx, job.Id, "design-bear");
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+        var done = await WaitForStatus(fx, job.Id, JobStatus.WaitingReview);
+        await Eventually(async () => (await Get(fx, job.Id)).BearId == "design-bear" && (await Get(fx, job.Id)).Artifacts.Count == 1);
+        done = await Get(fx, job.Id);
+        Assert.Equal(("design-bear", "design"), (done.BearId, done.Stage));
+        Assert.Equal("design-result.json", done.Artifacts.Single().Name);
+        var inherited = Assert.Single(done.Inherited);
+        Assert.Equal(("editor-bear", "preview.mp4"), (inherited.FromBearId, inherited.Name));
+        var entry = Assert.Single(done.History);
+        Assert.Equal(("editor-bear", "design-bear", "human"), (entry.From, entry.To, entry.ApprovedBy));
+
+        Assert.Equal(HttpStatusCode.OK, (await fx.Client.GetAsync(inherited.Url)).StatusCode);
+        Assert.Single(await fx.Client.GetFromJsonAsync<List<JobView>>("/api/jobs?bear=design-bear", Json) ?? []);
+        Assert.Empty(await fx.Client.GetFromJsonAsync<List<JobView>>("/api/jobs?bear=editor-bear", Json) ?? []);
+    }
+
+    [Fact]
+    public async Task Deliver_with_no_target_an_unknown_edge_or_a_foreign_page_is_refused_and_changes_nothing()
+    {
+        using var fx = Fixture();
+        var job = await Reviewed(fx);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Deliver(fx, job.Id, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Deliver(fx, job.Id, "")).StatusCode);
+        foreach (var target in new[] { "support-bear", "archive", "editor-bear", "nobody", "../x" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await Deliver(fx, job.Id, target)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Deliver(fx, job.Id, "design-bear", origin: "https://evil.example")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Deliver(fx, "job-ffffffffffff", "design-bear")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Deliver(fx, "..%2Fx", "design-bear")).StatusCode);
+
+        var after = await Get(fx, job.Id);
+        Assert.Equal((JobStatus.WaitingReview, "editor-bear"), (after.Status, after.BearId));
+        Assert.Empty(after.History);
     }
 
     [Fact]
@@ -274,7 +348,251 @@ public class JobEndpointTests
     {
         using var fx = Fixture(delayMs: 2000);
         var created = await StudioFixture.Read<JobView>(await Upload(fx, "clip.mp4", Mp4()));
-        Assert.Equal(HttpStatusCode.Conflict, (await fx.Client.PostAsync($"/api/jobs/{created.Id}/deliver", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Deliver(fx, created.Id, "design-bear")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_second_deliver_of_the_same_job_is_409_once_the_first_has_moved_it()
+    {
+        using var fx = Fixture(handoffMs: 300);
+        var job = await Reviewed(fx);
+        Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, job.Id, "design-bear")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Deliver(fx, job.Id, "publish-bear")).StatusCode);
+        Assert.Single((await Get(fx, job.Id)).History);
+    }
+
+    [Fact]
+    public async Task Publish_work_stops_at_the_lock_and_only_a_matching_hash_from_our_own_page_opens_it()
+    {
+        using var fx = Fixture();
+        var guardEvents = new List<GuardBlocked>();
+        await using var hub = fx.Connect();
+        hub.On<GuardBlocked>(StudioHub.GuardBlockedEvent, g => { lock (guardEvents) guardEvents.Add(g); });
+        await hub.StartAsync();
+
+        var job = await Reviewed(fx);
+        Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, job.Id, "publish-bear")).StatusCode);
+        var held = await WaitForStatus(fx, job.Id, JobStatus.AwaitingApproval);
+        Assert.Equal("publish-bear", held.BearId);
+        Assert.False(string.IsNullOrEmpty(held.ContentHash));
+        Assert.Equal("publish-draft.json", held.Artifacts.Single().Name);
+        Assert.Null(held.Approval);
+        Assert.False(File.Exists(Path.Combine(OutputDir(fx, job.Id), ApprovalGate.PlanName)));
+        await Eventually(() => Task.FromResult(guardEvents.Count == 1));
+        lock (guardEvents) Assert.Equal((job.Id, GuardKind.Approval), (guardEvents[0].JobId, guardEvents[0].Kind));
+
+        // the lock cannot be walked around
+        Assert.Equal(HttpStatusCode.Conflict, (await Deliver(fx, job.Id, "support-bear")).StatusCode);
+        // not confirmed / no body
+        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(fx, job.Id, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Approve(fx, job.Id, new { confirm = false, contentHash = held.ContentHash })).StatusCode);
+        // wrong or missing hash
+        Assert.Equal(HttpStatusCode.Conflict, (await Approve(fx, job.Id, new { confirm = true, contentHash = "0000" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Approve(fx, job.Id, new { confirm = true })).StatusCode);
+        // a page from another site
+        Assert.Equal(HttpStatusCode.Forbidden, (await Approve(fx, job.Id, new { confirm = true, contentHash = held.ContentHash }, origin: "https://evil.example")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Approve(fx, "job-ffffffffffff", new { confirm = true, contentHash = "x" })).StatusCode);
+
+        var still = await Get(fx, job.Id);
+        Assert.Equal(JobStatus.AwaitingApproval, still.Status);
+        Assert.False(File.Exists(Path.Combine(OutputDir(fx, job.Id), ApprovalGate.PlanName)));
+        lock (guardEvents) Assert.True(guardEvents.Count >= 3); // each refused hash is announced as well
+    }
+
+    [Fact]
+    public async Task Approval_with_the_right_hash_writes_only_a_simulated_plan_and_the_job_can_then_go_on_to_the_archive()
+    {
+        using var fx = Fixture();
+        var job = await Reviewed(fx);
+        await Deliver(fx, job.Id, "publish-bear");
+        var held = await WaitForStatus(fx, job.Id, JobStatus.AwaitingApproval);
+        var before = Directory.GetFiles(OutputDir(fx, job.Id)).Select(Path.GetFileName).Order().ToArray();
+
+        var approved = await Approve(fx, job.Id, new { confirm = true, contentHash = held.ContentHash });
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        var view = await StudioFixture.Read<JobView>(approved);
+        Assert.Equal(JobStatus.WaitingReview, view.Status);
+        Assert.Null(view.ContentHash);
+        Assert.Equal((true, "human", ApprovalGate.SimulatedLabel), (view.Approval!.Simulated, view.Approval.ApprovedBy, view.Approval.Label));
+        Assert.DoesNotContain("已發布", view.Approval.Label);
+        Assert.Contains("模擬", view.Approval.Label);
+
+        var after = Directory.GetFiles(OutputDir(fx, job.Id)).Select(Path.GetFileName).Order().ToArray();
+        Assert.Equal(before.Append(ApprovalGate.PlanName).Order(), after); // exactly one new file
+        var plan = File.ReadAllText(Path.Combine(OutputDir(fx, job.Id), ApprovalGate.PlanName));
+        Assert.Contains("\"simulated\": true", plan.Replace("\":true", "\": true"));
+        Assert.Contains(ApprovalGate.PlanName, view.Artifacts.Select(a => a.Name));
+
+        // approving twice is not possible, and now the job can leave
+        Assert.Equal(HttpStatusCode.Conflict, (await Approve(fx, job.Id, new { confirm = true, contentHash = held.ContentHash })).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, job.Id, "support-bear")).StatusCode);
+        await Eventually(async () => (await Get(fx, job.Id)) is { BearId: "support-bear", Status: JobStatus.WaitingReview });
+        Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, job.Id, "archive")).StatusCode);
+        var closed = await Get(fx, job.Id);
+        Assert.Equal((JobStatus.Delivered, "archived"), (closed.Status, closed.Stage));
+        Assert.Equal(3, closed.History.Count);
+        Assert.Equal(HttpStatusCode.Conflict, (await Deliver(fx, job.Id, "support-bear")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_file_changed_on_disk_after_the_page_showed_it_does_not_open_the_lock()
+    {
+        using var fx = Fixture();
+        var job = await Reviewed(fx);
+        await Deliver(fx, job.Id, "publish-bear");
+        var held = await WaitForStatus(fx, job.Id, JobStatus.AwaitingApproval);
+
+        File.WriteAllText(Path.Combine(OutputDir(fx, job.Id), "publish-draft.json"), "{\"changed\":true}");
+        Assert.Equal(HttpStatusCode.Conflict, (await Approve(fx, job.Id, new { confirm = true, contentHash = held.ContentHash })).StatusCode);
+        Assert.Equal(JobStatus.AwaitingApproval, (await Get(fx, job.Id)).Status);
+        Assert.False(File.Exists(Path.Combine(OutputDir(fx, job.Id), ApprovalGate.PlanName)));
+    }
+
+    [Fact]
+    public async Task The_handoff_is_announced_and_the_sender_walks_then_returns_while_the_receiver_works()
+    {
+        using var fx = Fixture(handoffMs: 500, delayMs: 400);
+        var handoffs = new List<HandoffRequested>();
+        var states = new List<(string Bear, BearState State, string? Anchor)>();
+        await using var hub = fx.Connect();
+        hub.On<HandoffRequested>(StudioHub.HandoffRequestedEvent, h => { lock (handoffs) handoffs.Add(h); });
+        hub.On<BearStateChanged>(StudioHub.BearStateChangedEvent, c => { lock (states) states.Add((c.BearId, c.State, c.AnchorId)); });
+        await hub.StartAsync();
+
+        var job = await Reviewed(fx);
+        lock (states) states.Clear();
+        await Deliver(fx, job.Id, "design-bear");
+
+        await Eventually(() => Task.FromResult(handoffs.Count == 1));
+        lock (handoffs) Assert.Equal(("editor-bear", "design-bear", job.Id), (handoffs[0].FromBearId, handoffs[0].ToBearId, handoffs[0].JobId));
+        Assert.Equal(BearState.WalkingHandoff, await StateOf(fx, "editor-bear"));
+        Assert.Equal(BearState.Idle, await StateOf(fx, "design-bear")); // not there yet: the walk takes its time
+
+        await Eventually(async () => await StateOf(fx, "design-bear") == BearState.Working);
+        await Eventually(async () => await StateOf(fx, "editor-bear") == BearState.Idle);
+        await Eventually(async () => await StateOf(fx, "design-bear") == BearState.WaitingReview);
+        lock (states)
+        {
+            var sender = states.Where(s => s.Bear == "editor-bear").ToList();
+            Assert.Equal([BearState.WalkingHandoff, BearState.Idle], sender.Select(s => s.State));
+            Assert.Equal("design-bear", sender[0].Anchor);
+            Assert.Equal([BearState.Working, BearState.WaitingReview], states.Where(s => s.Bear == "design-bear").Select(s => s.State));
+        }
+    }
+
+    // A runner whose estimate is above zero, to prove the spend stop is in the way before anything runs.
+    private sealed class CostlyRunner : IAgentRunner
+    {
+        public int Runs;
+        public decimal? EstimateCostNtd(AgentRunRequest request) => 5m;
+        public Task<IReadOnlyList<ProducedFile>> RunAsync(AgentRunRequest request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            return Task.FromResult<IReadOnlyList<ProducedFile>>([]);
+        }
+    }
+
+    private static Action<IServiceCollection> WithCostlyDesignBear(CostlyRunner runner) => services =>
+        services.AddSingleton(sp =>
+        {
+            var clock = sp.GetRequiredService<TimeProvider>();
+            var runners = new Dictionary<string, IAgentRunner>
+            {
+                [JobRules.BearIdForEditing] = new FakeEditorRunner(TimeSpan.Zero, clock),
+                ["design-bear"] = runner,
+                ["publish-bear"] = new FakePassThroughRunner("publish-bear", TimeSpan.Zero, clock),
+                ["support-bear"] = new FakePassThroughRunner("support-bear", TimeSpan.Zero, clock),
+            };
+            return new Orchestrator(sp.GetRequiredService<VBear.Data.Jobs.JobStore>(), runners,
+                sp.GetRequiredService<IOrchestratorSink>(), sp.GetRequiredService<SpendGuard>(), clock, TimeSpan.Zero);
+        });
+
+    [Fact]
+    public async Task A_run_that_costs_money_with_no_cap_set_is_blocked_announced_and_never_starts()
+    {
+        var runner = new CostlyRunner();
+        using var fx = Fixture(services: WithCostlyDesignBear(runner));
+        var spendEvents = new List<GuardBlocked>();
+        await using var hub = fx.Connect();
+        hub.On<GuardBlocked>(StudioHub.GuardBlockedEvent, g => { lock (spendEvents) spendEvents.Add(g); });
+        await hub.StartAsync();
+
+        var job = await Reviewed(fx);
+        await Deliver(fx, job.Id, "design-bear");
+        var blocked = await WaitForStatus(fx, job.Id, JobStatus.Blocked);
+        Assert.Contains("上限", blocked.Error);
+        Assert.Equal(0, runner.Runs);
+        await Eventually(() => Task.FromResult(spendEvents.Count == 1));
+        lock (spendEvents) Assert.Equal((GuardKind.Spend, job.Id), (spendEvents[0].Kind, spendEvents[0].JobId));
+        Assert.Equal(HttpStatusCode.Conflict, (await Deliver(fx, job.Id, "publish-bear")).StatusCode); // blocked work cannot be pushed on
+        var spend = await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json);
+        Assert.Equal(0m, spend!.TotalNtd);
+    }
+
+    [Fact]
+    public async Task With_a_cap_the_costly_run_is_allowed_up_to_the_cap_and_the_total_shows_in_the_endpoint()
+    {
+        var runner = new CostlyRunner();
+        using var fx = Fixture(cap: 5m, services: WithCostlyDesignBear(runner));
+        var first = await Reviewed(fx, "a.mp4");
+        await Deliver(fx, first.Id, "design-bear");
+        await Eventually(() => Task.FromResult(runner.Runs == 1));
+        var spend = (await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!;
+        Assert.Equal((5m, 5m, "本機帳本"), (spend.TotalNtd, spend.CapNtd, spend.Source));
+
+        var second = await Reviewed(fx, "b.mp4");
+        await Deliver(fx, second.Id, "design-bear");
+        var blocked = await WaitForStatus(fx, second.Id, JobStatus.Blocked);
+        Assert.Contains("超過", blocked.Error);
+        Assert.Equal(1, runner.Runs);
+    }
+
+    [Fact]
+    public async Task The_spend_endpoint_says_not_set_and_zero_by_default_and_unknown_for_a_damaged_ledger()
+    {
+        using var fx = Fixture();
+        var fresh = (await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!;
+        Assert.Equal((null, 0m), (fresh.CapNtd, fresh.TotalNtd));
+
+        var ledgers = Path.Combine(fx.Home, "ledger");
+        Directory.CreateDirectory(ledgers);
+        File.WriteAllText(Path.Combine(ledgers, $"spend-{DateTime.Now:yyyy-MM-dd}.json"), "garbage");
+        var damaged = (await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!;
+        Assert.Equal(("unknown", null), (damaged.Status, damaged.TotalNtd));
+    }
+
+    // ---------------- P2-b review follow-ups ----------------
+
+    [Fact]
+    public async Task A_range_that_starts_past_the_end_is_416_and_a_malformed_one_is_ignored()
+    {
+        using var fx = Fixture();
+        var job = await Reviewed(fx);
+        var url = job.Artifacts.Single().Url;
+
+        var past = new HttpRequestMessage(HttpMethod.Get, url);
+        past.Headers.Range = new RangeHeaderValue(10_000_000, 10_000_100);
+        var refused = await fx.Client.SendAsync(past);
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, refused.StatusCode);
+        Assert.Equal($"bytes */{Mp4().Length}", refused.Content.Headers.ContentRange!.ToString());
+
+        var junk = new HttpRequestMessage(HttpMethod.Get, url);
+        junk.Headers.TryAddWithoutValidation("Range", "bytes=abc-");
+        Assert.Equal(HttpStatusCode.OK, (await fx.Client.SendAsync(junk)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(1000L, "1000 bytes")]
+    [InlineData(1500L, "1 KB")]
+    [InlineData(300_000L, "292 KB")]
+    public async Task The_413_message_for_a_limit_under_one_megabyte_names_bytes_or_KB_never_0_MB(long limit, string expected)
+    {
+        using var fx = Fixture(maxBytes: limit);
+        var response = await Upload(fx, "big.mp4", Mp4((int)limit + 100));
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.Contains(expected, text);
+        Assert.DoesNotContain("0 MB", text);
     }
 
     private static string[] JobFolders(StudioFixture fx)

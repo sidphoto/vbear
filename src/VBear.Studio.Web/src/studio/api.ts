@@ -1,5 +1,5 @@
 // REST helpers. Pure functions over an injectable fetch so they can be tested without a browser.
-import type { AnchorBehavior, ApiError, BearSummary, EditkinState, HudMetric, HudSnapshot, JobView, StudioLayout } from "./../contracts";
+import type { AnchorBehavior, ApiError, BearSummary, EditkinState, HudMetric, HudSnapshot, JobView, SpendSnapshot, StudioLayout } from "./../contracts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -241,11 +241,11 @@ export async function feedBear(
 
 /** GET /api/jobs?bear=… Null when it cannot be read (the caller keeps what it has). */
 export async function loadJobs(
-  bearId: string,
+  bearId?: string,
   fetchImpl: FetchLike = (i, o) => fetch(i, o),
 ): Promise<JobView[] | null> {
   try {
-    const res = await fetchImpl(`/api/jobs?bear=${encodeURIComponent(bearId)}`);
+    const res = await fetchImpl(bearId ? `/api/jobs?bear=${encodeURIComponent(bearId)}` : "/api/jobs");
     if (!res.ok) return null;
     const body = (await res.json()) as unknown;
     return Array.isArray(body) ? (body as JobView[]) : null;
@@ -254,16 +254,55 @@ export async function loadJobs(
   }
 }
 
-/** POST /api/jobs/{id}/deliver. Until Phase 3 the server answers 501 and this returns that sentence. */
+/** POST /api/jobs/{id}/deliver: hand a reviewed job to the next bear. 202 = accepted; the server's own sentence on any refusal. */
 export async function deliverJob(
   id: string,
+  toBearId: string,
   fetchImpl: FetchLike = (i, o) => fetch(i, o),
 ): Promise<{ ok: boolean; message: string }> {
   try {
-    const res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/deliver`, { method: "POST" });
-    if (res.ok) return { ok: true, message: "已交付。" };
+    const res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/deliver`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ toBearId }),
+    });
+    if (res.ok) return { ok: true, message: "已交出去，對方收到後才會開始。" };
     return { ok: false, message: await errorMessage(res, `交付失敗（HTTP ${res.status}）。`) };
   } catch {
     return { ok: false, message: "連不上辦公室服務，沒有交付。" };
+  }
+}
+
+/**
+ * POST /api/jobs/{id}/approve: opens the approval lock for exactly the content the person saw (`contentHash`).
+ * The server refuses (409) when the content changed since. Approving is a simulation: nothing is published.
+ */
+export async function approveJob(
+  id: string,
+  contentHash: string,
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true, contentHash }),
+    });
+    if (res.ok) return { ok: true, message: "已核准（模擬，未實際發布）。" };
+    return { ok: false, message: await errorMessage(res, `核准失敗（HTTP ${res.status}）。`) };
+  } catch {
+    return { ok: false, message: "連不上辦公室服務，沒有核准。" };
+  }
+}
+
+/** GET /api/guard/spend. Null when it cannot be read; the HUD then keeps 「未知」. */
+export async function loadSpend(fetchImpl: FetchLike = (i, o) => fetch(i, o)): Promise<SpendSnapshot | null> {
+  try {
+    const res = await fetchImpl("/api/guard/spend");
+    if (!res.ok) return null;
+    const body = (await res.json()) as Partial<SpendSnapshot> | null;
+    return body && typeof body.date === "string" && typeof body.status === "string" ? (body as SpendSnapshot) : null;
+  } catch {
+    return null;
   }
 }

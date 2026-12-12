@@ -224,4 +224,94 @@ public sealed class JobStoreTests : IDisposable
         var job = Reviewed(store);
         Assert.Null(store.ResolveArtifact(job.Id, "source.mp4"));
     }
+
+    // ---- Phase 3 (P3-a) ----
+
+    private const string OldJobJson = """
+        {"id":"JOBID","bearId":"editor-bear","originalName":"old.mp4","inputFile":"source.mp4","status":"waitingReview",
+         "createdAt":"2026-12-01T00:00:00+00:00","updatedAt":"2026-12-01T00:01:00+00:00","error":null,
+         "artifacts":[{"name":"preview.mp4","contentType":"video/mp4","bytes":124}]}
+        """;
+
+    [Fact]
+    public void A_job_json_written_before_phase_3_still_loads_with_defaults()
+    {
+        var job = NewJob(Store);
+        File.WriteAllText(Path.Combine(_home, "jobs", job.Id, "job.json"), OldJobJson.Replace("JOBID", job.Id));
+
+        var loaded = Store.Get(job.Id)!;
+        Assert.Equal(JobStatus.WaitingReview, loaded.Status);
+        Assert.Equal("editor-bear", loaded.Owner);
+        Assert.Equal("editing", loaded.CurrentStage);
+        Assert.Empty(loaded.History);
+        Assert.Empty(loaded.Inherited);
+        Assert.Null(loaded.Approval);
+        Assert.Null(Assert.Single(loaded.Artifacts).Sha256);
+        Assert.Single(Store.List()); // and it lists
+    }
+
+    [Fact]
+    public void A_job_json_with_nulls_where_lists_belong_is_repaired_on_read()
+    {
+        var job = NewJob(Store);
+        File.WriteAllText(Path.Combine(_home, "jobs", job.Id, "job.json"),
+            OldJobJson.Replace("JOBID", job.Id).Replace("\"error\":null,", "\"error\":null,\"history\":null,\"inherited\":null,"));
+        var loaded = Store.Get(job.Id)!;
+        Assert.Empty(loaded.History);
+        Assert.Empty(loaded.Inherited);
+    }
+
+    [Fact]
+    public void The_new_fields_round_trip_through_the_file()
+    {
+        var store = Store;
+        var job = Reviewed(store);
+        var handed = store.Update(job.Id, j => JobRules.Handoff(j, "design-bear", DateTimeOffset.UtcNow))!;
+        var loaded = new JobStore(_home).Get(job.Id)!;
+        Assert.Equal(("design-bear", "design", JobStatus.Queued), (loaded.Owner, loaded.CurrentStage, loaded.Status));
+        Assert.Equal(handed.History.Single().To, loaded.History.Single().To);
+        Assert.Equal("preview.mp4", loaded.Inherited.Single().Artifact.Name);
+    }
+
+    [Fact]
+    public void An_artifact_a_previous_bear_made_is_still_served_after_the_handoff()
+    {
+        var store = Store;
+        var job = Reviewed(store);
+        store.Update(job.Id, j => JobRules.Handoff(j, "design-bear", DateTimeOffset.UtcNow));
+        Assert.NotNull(store.ResolveArtifact(job.Id, "preview.mp4"));
+        Assert.Null(store.ResolveArtifact(job.Id, "other.mp4"));
+    }
+
+    [Fact]
+    public void A_corrupt_job_json_is_renamed_with_a_warning_and_never_overwritten()
+    {
+        var warnings = new List<string>();
+        var store = new JobStore(_home, warn: warnings.Add);
+        var job = NewJob(store);
+        var path = Path.Combine(_home, "jobs", job.Id, "job.json");
+        File.WriteAllText(path, "{ broken");
+
+        Assert.Null(store.Get(job.Id));
+        Assert.False(File.Exists(path));
+        var aside = Assert.Single(Directory.GetFiles(Path.Combine(_home, "jobs", job.Id), "job.json.corrupt-*"));
+        Assert.Equal("{ broken", File.ReadAllText(aside));
+        Assert.Contains(warnings, w => w.Contains(job.Id) && w.Contains("corrupt-"));
+        Assert.Empty(store.List());
+        // an update of the vanished job does nothing (it cannot recreate the file over the evidence)
+        Assert.Null(store.Update(job.Id, j => j));
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void A_job_json_that_claims_another_id_is_set_aside_too()
+    {
+        var warnings = new List<string>();
+        var store = new JobStore(_home, warn: warnings.Add);
+        var job = NewJob(store);
+        File.WriteAllText(Path.Combine(_home, "jobs", job.Id, "job.json"), OldJobJson.Replace("JOBID", "job-ffffffffffff"));
+        Assert.Null(store.Get(job.Id));
+        Assert.Single(Directory.GetFiles(Path.Combine(_home, "jobs", job.Id), "job.json.corrupt-*"));
+        Assert.Single(warnings);
+    }
 }

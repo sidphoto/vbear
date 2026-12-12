@@ -174,7 +174,9 @@ public sealed class EditkinLocator(EditkinLocatorOptions? options = null) : IEdi
                 || !realLauncher.StartsWith(realResources.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                 || !File.Exists(realLauncher))
                 return false;
-            launcher = full;
+            // Hand back the place that was checked, not the name that led to it: a link swapped in after this check
+            // would otherwise change what gets started.
+            launcher = realLauncher;
             stateEnvKey = Text(l, "stateEnvKey");
             if (l.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Array)
                 args = a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList();

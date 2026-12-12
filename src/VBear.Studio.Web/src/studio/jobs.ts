@@ -15,7 +15,14 @@ const byNewest = (a: JobView, b: JobView) =>
  */
 export function applyJob(list: JobView[], job: JobView): JobView[] {
   const known = list.find((j) => j.id === job.id);
-  if (known && Date.parse(known.updatedAt) > Date.parse(job.updatedAt)) return list;
+  if (known) {
+    const knownAt = Date.parse(known.updatedAt);
+    const incomingAt = Date.parse(job.updatedAt);
+    if (knownAt > incomingAt) return list;
+    // Same instant: the server clock only has so many digits, so a later step of the same run can carry the same
+    // updatedAt. Never let the earlier step (lower weight) replace the later one.
+    if (knownAt === incomingAt && STATUS_WEIGHT[known.status] > STATUS_WEIGHT[job.status]) return list;
+  }
   return [...list.filter((j) => j.id !== job.id), job].sort(byNewest).slice(0, MAX_KEPT_JOBS);
 }
 
@@ -24,18 +31,61 @@ export function applyJobsSnapshot(list: JobView[], snapshot: JobView[]): JobView
   return snapshot.reduce(applyJob, list);
 }
 
+/** How far along a job's run a status is; breaks a tie between two copies with the same `updatedAt`. */
+const STATUS_WEIGHT: Record<JobStatus, number> = {
+  queued: 0,
+  running: 1,
+  awaitingApproval: 2,
+  waitingReview: 2,
+  delivered: 3,
+  failed: 3,
+  blocked: 3,
+};
+
 export type JobTone = "busy" | "attention" | "ok" | "bad";
 
 const STATUS_TEXT: Record<JobStatus, { label: string; tone: JobTone }> = {
   queued: { label: "排隊中", tone: "busy" },
   running: { label: "剪輯中", tone: "busy" },
+  awaitingApproval: { label: "等你核准", tone: "attention" },
   waitingReview: { label: "完成，等你看", tone: "attention" },
   delivered: { label: "已交付", tone: "ok" },
   failed: { label: "失敗", tone: "bad" },
+  blocked: { label: "已擋下", tone: "bad" },
+};
+
+const RUNNING_TEXT: Record<string, string> = {
+  editing: "剪輯中",
+  design: "製作圖文中",
+  publish: "準備發布草稿中",
+  support: "整理客服腳本中",
 };
 
 export function jobStatusText(status: JobStatus): { label: string; tone: JobTone } {
   return STATUS_TEXT[status] ?? { label: "未知", tone: "bad" };
+}
+
+/**
+ * What a desk or workbench says about a job. The stage matters (a running design job is not 「剪輯中」), and an approved
+ * publish job says exactly the server's sentence: it was approved in a simulation, nothing was published.
+ */
+export function jobLabel(job: JobView): { label: string; tone: JobTone } {
+  if (job.status === "running") return { label: RUNNING_TEXT[job.stage] ?? "處理中", tone: "busy" };
+  if (job.status === "delivered" && job.stage === "archived") return { label: "已歸檔", tone: "ok" };
+  if (job.status === "waitingReview" && job.approval) return { label: job.approval.label, tone: "ok" };
+  return jobStatusText(job.status);
+}
+
+/** Mirror of the server's handoff graph (HandoffGraph.cs), only to offer the buttons; the server refuses anything else. */
+const HANDOFF_EDGES: Record<string, string[]> = {
+  "editor-bear": ["design-bear", "publish-bear"],
+  "design-bear": ["publish-bear"],
+  "publish-bear": ["support-bear"],
+  "support-bear": ["archive"],
+};
+
+export function deliverTargets(fromBearId: string): string[] {
+  return HANDOFF_EDGES[fromBearId] ?? [];
 }
 
 /** The newest job of a bear, or null. */
@@ -46,7 +96,7 @@ export function latestJob(jobs: JobView[], bearId: string): JobView | null {
 /** The preview to play: the first video artifact of a job that is waiting for review (or already delivered). */
 export function previewOf(job: JobView | null): { url: string; name: string } | null {
   if (!job || (job.status !== "waitingReview" && job.status !== "delivered")) return null;
-  const video = job.artifacts.find((a) => a.contentType.startsWith("video/"));
+  const video = [...job.artifacts, ...job.inherited].find((a) => a.contentType.startsWith("video/"));
   return video ? { url: video.url, name: video.name } : null;
 }
 

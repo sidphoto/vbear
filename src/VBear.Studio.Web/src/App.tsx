@@ -55,6 +55,14 @@ export function App() {
     [feeding, acceptJob],
   );
   const closeWorkbench = useCallback(() => setWorkbenchOpen(false), []);
+  const nameOf = useCallback((id: string) => bears?.find((b) => b.id === id)?.name ?? id, [bears]);
+  const onDelivered = useCallback(
+    (toBearId: string) => {
+      setWorkbenchOpen(false);
+      setFeedMessage({ tone: "info", text: `已交給${toBearId === "archive" ? "歸檔" : nameOf(toBearId)}。` });
+    },
+    [nameOf],
+  );
   const editorName = bears?.find((b) => b.id === EDITOR_BEAR_ID)?.name ?? "剪輯熊";
   const [editMode, setEditMode] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
@@ -137,6 +145,8 @@ export function App() {
           jobs={jobs}
           onPickFile={(f) => void feed(f)}
           feedMessage={feedMessage}
+          nameOf={nameOf}
+          onDelivered={onDelivered}
           onClose={closeWorkbench}
         />
       )}

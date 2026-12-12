@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using VBear.Core.Handoff;
 
 namespace VBear.Core.Jobs;
 
@@ -11,14 +13,31 @@ public enum JobStatus
     Running,
     /// <summary>The runner finished; the owner has not looked at the result yet.</summary>
     WaitingReview,
-    /// <summary>Handed to the next bear (Phase 3; nothing sets this yet).</summary>
+    /// <summary>Handed on for good: the last bear passed it to the archive.</summary>
     Delivered,
     /// <summary>The runner failed, or the app stopped while the job was running.</summary>
     Failed,
+    /// <summary>Publish work is ready and stopped at the approval lock. Only a human's approval moves it on.</summary>
+    AwaitingApproval,
+    /// <summary>A guard (the spend stop) refused to start the work. The reason is in <see cref="Job.Error"/>.</summary>
+    Blocked,
 }
 
 /// <summary>A file a runner produced. Only artifacts listed on the job can be fetched over HTTP.</summary>
-public sealed record Artifact(string Name, string ContentType, long Bytes);
+/// <param name="Sha256">Lower-case hex of the content, set for files up to <see cref="JobRules.HashLimitBytes"/>; null when too big to hash.</param>
+public sealed record Artifact(string Name, string ContentType, long Bytes, string? Sha256 = null);
+
+/// <summary>One handoff: who gave the job to whom, when, and that a human pressed the button.</summary>
+public sealed record HandoffEntry(string From, string To, DateTimeOffset Utc, string ApprovedBy);
+
+/// <summary>
+/// A file the previous bear made, referenced by the next one. The file stays where it is (in the job's output folder);
+/// only this entry is added, so a big video is never copied.
+/// </summary>
+public sealed record InheritedArtifact(string SourceJobId, string FromBearId, Artifact Artifact);
+
+/// <summary>Recorded when a human approved publish work. <see cref="Simulated"/> is always true in Phase 3.</summary>
+public sealed record ApprovalRecord(DateTimeOffset Utc, string ApprovedBy, string ContentHash, bool Simulated);
 
 /// <summary>
 /// One piece of work for one bear. <see cref="OriginalName"/> is only for display; the file on disk is always
@@ -33,7 +52,28 @@ public sealed record Job(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     string? Error,
-    IReadOnlyList<Artifact> Artifacts);
+    IReadOnlyList<Artifact> Artifacts)
+{
+    // Added in Phase 3 as init properties with defaults, so a job.json written by an older build still loads.
+
+    /// <summary>The bear that holds the job now. Null in an old file: it then means <see cref="BearId"/>.</summary>
+    public string? OwnerBearId { get; init; }
+
+    /// <summary>Pipeline stage of the holder (<see cref="BearRole.Stage"/>), or "archived". Null in an old file.</summary>
+    public string? Stage { get; init; }
+
+    /// <summary>One entry per handoff, oldest first.</summary>
+    public IReadOnlyList<HandoffEntry> History { get; init; } = [];
+
+    /// <summary>The files of earlier bears, by reference.</summary>
+    public IReadOnlyList<InheritedArtifact> Inherited { get; init; } = [];
+
+    /// <summary>Set once a human approved publish work.</summary>
+    public ApprovalRecord? Approval { get; init; }
+
+    [JsonIgnore] public string Owner => OwnerBearId ?? BearId;
+    [JsonIgnore] public string CurrentStage => Stage ?? BearRole.StageOf(Owner);
+}
 
 public sealed class InvalidJobTransitionException(string jobId, JobStatus from, JobStatus to)
     : InvalidOperationException($"工作 {jobId} 不能從 {from} 直接變成 {to}。")
@@ -47,14 +87,23 @@ public static partial class JobRules
 {
     public const string BearIdForEditing = "editor-bear";
 
+    /// <summary>Files up to this size get a content hash when registered (the approval lock compares them again later).</summary>
+    public const long HashLimitBytes = 16L * 1024 * 1024;
+
     private static readonly IReadOnlyDictionary<JobStatus, JobStatus[]> Allowed = new Dictionary<JobStatus, JobStatus[]>
     {
-        [JobStatus.Queued] = [JobStatus.Running, JobStatus.Failed],
-        [JobStatus.Running] = [JobStatus.WaitingReview, JobStatus.Failed],
+        // Blocked: the spend stop said no before the runner started.
+        [JobStatus.Queued] = [JobStatus.Running, JobStatus.Failed, JobStatus.Blocked],
+        // A publish bear ends in AwaitingApproval, every other bear in WaitingReview (Transition enforces which).
+        [JobStatus.Running] = [JobStatus.WaitingReview, JobStatus.AwaitingApproval, JobStatus.Failed],
+        // Only an approval gets a job out of the lock.
+        [JobStatus.AwaitingApproval] = [JobStatus.WaitingReview, JobStatus.Failed],
         // WaitingReview -> Running is a redo of the same job (the owner asked for another pass).
-        [JobStatus.WaitingReview] = [JobStatus.Delivered, JobStatus.Running],
+        // WaitingReview -> Queued is a handoff to the next bear (<see cref="Handoff"/>); -> Delivered closes it in the archive.
+        [JobStatus.WaitingReview] = [JobStatus.Delivered, JobStatus.Running, JobStatus.Queued],
         [JobStatus.Delivered] = [],
         [JobStatus.Failed] = [],
+        [JobStatus.Blocked] = [],
     };
 
     [GeneratedRegex("^job-[0-9a-f]{12}$")]
@@ -73,19 +122,58 @@ public static partial class JobRules
     public static IReadOnlyList<JobStatus> NextStates(JobStatus from) => Allowed[from];
 
     /// <summary>
-    /// The job in its new state. <paramref name="error"/> is kept only for <see cref="JobStatus.Failed"/>; artifacts
-    /// can only be set when the job reaches <see cref="JobStatus.WaitingReview"/>. Throws
-    /// <see cref="InvalidJobTransitionException"/> for an illegal move.
+    /// The job in its new state. <paramref name="error"/> is kept only for <see cref="JobStatus.Failed"/> and
+    /// <see cref="JobStatus.Blocked"/>; artifacts can only be set when the job reaches <see cref="JobStatus.WaitingReview"/>
+    /// or <see cref="JobStatus.AwaitingApproval"/>. Throws <see cref="InvalidJobTransitionException"/> for an illegal move,
+    /// and for the two moves the approval lock forbids: a publish job going straight to review, and anything leaving
+    /// <see cref="JobStatus.AwaitingApproval"/> for review without an <paramref name="approval"/> by a human.
     /// </summary>
-    public static Job Transition(Job job, JobStatus to, DateTimeOffset now, string? error = null, IReadOnlyList<Artifact>? artifacts = null)
+    public static Job Transition(
+        Job job, JobStatus to, DateTimeOffset now, string? error = null, IReadOnlyList<Artifact>? artifacts = null, ApprovalRecord? approval = null)
     {
         if (!CanTransition(job.Status, to)) throw new InvalidJobTransitionException(job.Id, job.Status, to);
+        var needsApproval = BearRole.RequiresApprovalFor(job.Owner);
+        if (job.Status == JobStatus.Running && to == JobStatus.WaitingReview && needsApproval) throw new InvalidJobTransitionException(job.Id, job.Status, to);
+        if (to == JobStatus.AwaitingApproval && !needsApproval) throw new InvalidJobTransitionException(job.Id, job.Status, to);
+        if (job.Status == JobStatus.AwaitingApproval && to == JobStatus.WaitingReview
+            && (approval is null || approval.ApprovedBy != ApprovalGate.ApprovedBy))
+            throw new InvalidJobTransitionException(job.Id, job.Status, to);
         return job with
         {
             Status = to,
             UpdatedAt = now,
-            Error = to == JobStatus.Failed ? error : null,
-            Artifacts = to == JobStatus.WaitingReview ? [.. artifacts ?? []] : to == JobStatus.Running ? [] : job.Artifacts,
+            Error = to is JobStatus.Failed or JobStatus.Blocked ? error : null,
+            Artifacts = to is JobStatus.WaitingReview or JobStatus.AwaitingApproval ? [.. artifacts ?? []] : to == JobStatus.Running ? [] : job.Artifacts,
+            Approval = approval ?? job.Approval,
+        };
+    }
+
+    /// <summary>
+    /// Hands a reviewed job to the next bear: it becomes <see cref="JobStatus.Queued"/> for <paramref name="toBearId"/>,
+    /// the files made so far move to <see cref="Job.Inherited"/> (by reference, nothing is copied) and one history entry
+    /// is added. Throws for a job that is not waiting for review, a pair the graph does not allow, or publish work that
+    /// was never approved. Handing to <see cref="HandoffGraph.Archive"/> closes the job as <see cref="JobStatus.Delivered"/>.
+    /// </summary>
+    public static Job Handoff(Job job, string toBearId, DateTimeOffset now)
+    {
+        if (job.Status != JobStatus.WaitingReview) throw new InvalidJobTransitionException(job.Id, job.Status, JobStatus.Queued);
+        if (!HandoffGraph.IsAllowed(job.Owner, toBearId)) throw new ArgumentException($"{job.Owner} 不能交給 {toBearId}。", nameof(toBearId));
+        if (BearRole.RequiresApprovalFor(job.Owner) && job.Approval is null)
+            throw new InvalidJobTransitionException(job.Id, job.Status, JobStatus.Queued);
+
+        var entry = new HandoffEntry(job.Owner, toBearId, now, ApprovalGate.ApprovedBy);
+        var archive = toBearId == HandoffGraph.Archive;
+        var carried = job.Artifacts.Select(a => new InheritedArtifact(job.Id, job.Owner, a));
+        return job with
+        {
+            Status = archive ? JobStatus.Delivered : JobStatus.Queued,
+            UpdatedAt = now,
+            Error = null,
+            OwnerBearId = archive ? job.Owner : toBearId,
+            Stage = archive ? BearRole.Archived : BearRole.StageOf(toBearId),
+            History = [.. job.History, entry],
+            Inherited = [.. job.Inherited, .. carried],
+            Artifacts = archive ? job.Artifacts : [],
         };
     }
 
@@ -95,6 +183,7 @@ public static partial class JobRules
         ".mp4" => "video/mp4",
         ".mov" => "video/quicktime",
         ".png" => "image/png",
+        ".json" => "application/json",
         _ => null,
     };
 
@@ -122,4 +211,13 @@ public interface IOrchestratorSink
     Task BearFinishedAsync(string bearId, bool success, CancellationToken ct);
 
     Task JobChangedAsync(Job job, CancellationToken ct);
+
+    /// <summary>A job was handed on: the sender starts walking. <paramref name="toBearId"/> may be <c>archive</c>.</summary>
+    Task HandoffRequestedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>The job reached the receiver (a fixed delay after the request in Phase 3): the sender is free again.</summary>
+    Task HandoffArrivedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>A guard stopped the job (approval lock or spend stop).</summary>
+    Task GuardBlockedAsync(Job job, string reason, GuardKind kind, CancellationToken ct) => Task.CompletedTask;
 }
