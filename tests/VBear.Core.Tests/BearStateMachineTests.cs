@@ -20,12 +20,15 @@ public class BearStateMachineTests
     [Theory]
     [InlineData(BearState.Idle, BearState.Working)]
     [InlineData(BearState.Idle, BearState.WalkingToAnchor)]
+    [InlineData(BearState.Idle, BearState.WalkingHandoff)]         // a sender whose state was lost in a restart
     [InlineData(BearState.Working, BearState.WaitingReview)]
     [InlineData(BearState.Working, BearState.Idle)]
     [InlineData(BearState.WaitingReview, BearState.WalkingHandoff)]
     [InlineData(BearState.WaitingReview, BearState.Working)]
     [InlineData(BearState.WaitingReview, BearState.Idle)]
     [InlineData(BearState.WalkingHandoff, BearState.Idle)]
+    [InlineData(BearState.WalkingHandoff, BearState.WalkingToAnchor)]   // the sender walks home
+    [InlineData(BearState.WalkingToAnchor, BearState.WaitingReview)]    // home again, with finished work still waiting
     [InlineData(BearState.WalkingToAnchor, BearState.AtAnchor)]
     [InlineData(BearState.WalkingToAnchor, BearState.Idle)]
     [InlineData(BearState.WalkingToAnchor, BearState.Working)]
@@ -40,10 +43,11 @@ public class BearStateMachineTests
     {
         var legal = new HashSet<(BearState, BearState)>
         {
-            (BearState.Idle, BearState.Working), (BearState.Idle, BearState.WalkingToAnchor),
+            (BearState.Idle, BearState.Working), (BearState.Idle, BearState.WalkingToAnchor), (BearState.Idle, BearState.WalkingHandoff),
             (BearState.Working, BearState.WaitingReview), (BearState.Working, BearState.Idle),
             (BearState.WaitingReview, BearState.WalkingHandoff), (BearState.WaitingReview, BearState.Working),
-            (BearState.WaitingReview, BearState.Idle), (BearState.WalkingHandoff, BearState.Idle),
+            (BearState.WaitingReview, BearState.Idle), (BearState.WalkingHandoff, BearState.Idle), (BearState.WalkingHandoff, BearState.WalkingToAnchor),
+            (BearState.WalkingToAnchor, BearState.WaitingReview),
             (BearState.WalkingToAnchor, BearState.AtAnchor), (BearState.WalkingToAnchor, BearState.Idle),
             (BearState.WalkingToAnchor, BearState.Working), (BearState.AtAnchor, BearState.Idle),
             (BearState.AtAnchor, BearState.Working), (BearState.AtAnchor, BearState.WalkingToAnchor),

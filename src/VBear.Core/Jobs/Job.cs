@@ -212,10 +212,16 @@ public interface IOrchestratorSink
 
     Task JobChangedAsync(Job job, CancellationToken ct);
 
-    /// <summary>A job was handed on: the sender starts walking. <paramref name="toBearId"/> may be <c>archive</c>.</summary>
+    /// <summary>A job was accepted for handoff and put in the queue. Nobody moves yet: the sender walks when the job reaches the front of the queue. <paramref name="toBearId"/> may be <c>archive</c>.</summary>
     Task HandoffRequestedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) => Task.CompletedTask;
 
-    /// <summary>The job reached the receiver (a fixed delay after the request in Phase 3): the sender is free again.</summary>
+    /// <summary>
+    /// The job reached the front of the queue: wait until both bears are free, then the sender walks. Returns how long the
+    /// walk takes, or null when there is no walk (no route, or the sender cannot walk), in which case the job arrives at once.
+    /// </summary>
+    Task<TimeSpan?> HandoffDepartedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) => Task.FromResult<TimeSpan?>(null);
+
+    /// <summary>The job reached the receiver: it answers 「收到！」 and the sender walks back (or, for an archive, is simply free again).</summary>
     Task HandoffArrivedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>A guard stopped the job (approval lock or spend stop).</summary>

@@ -22,4 +22,14 @@ public sealed class StudioNotifier(IHubContext<StudioHub> hub)
 
     public Task GuardBlockedAsync(GuardBlocked blocked, CancellationToken ct = default) =>
         hub.Clients.All.SendAsync(StudioHub.GuardBlockedEvent, blocked, ct);
+
+    public Task HandoffAcknowledgedAsync(HandoffAcknowledged ack, CancellationToken ct = default) =>
+        hub.Clients.All.SendAsync(StudioHub.HandoffAcknowledgedEvent, ack, ct);
+}
+
+/// <summary>Lets the choreographer (which knows nothing of SignalR) reach the windows.</summary>
+public sealed class HubHandoffEvents(StudioNotifier notifier) : IHandoffEvents
+{
+    public Task BearChangedAsync(BearStateChanged change, CancellationToken ct) => notifier.BearStateChangedAsync(change, ct);
+    public Task AcknowledgedAsync(HandoffAcknowledged ack, CancellationToken ct) => notifier.HandoffAcknowledgedAsync(ack, ct);
 }

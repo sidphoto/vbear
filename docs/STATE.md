@@ -146,8 +146,13 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 整窗截圖（Photino，暫存 VBEAR2_HOME，用 curl 上傳與呼叫 deliver／approve）：`docs/evidence/p3a-1-editor-waiting-review.png`、`p3a-2-publish-awaiting-approval.png`、`p3a-3-publish-approved-simulated.png`。
 - 已知限制／誠實註記：(1) 抵達只是固定延遲（`Studio:Jobs:HandoffDelayMs`），沒有走位動畫，P3-b 才做；延遲在假 `TimeProvider` 下沒有單元測試（沒有可推進計時器的假時鐘，又不能加套件），由整合測試用真時鐘驗證。(2) `Blocked` 目前是終點，被擋下的工作不能重跑。(3) 核准按鈕沒有 UI，截圖是用 curl 呼叫 approve；PublishWorkbench 在 P3-c。(4) HUD「今日花費」仍是「未知」，P3-d 才接帳本。(5) 熊的氣泡在發布熊等核准時仍是通用的「！完成」（熊狀態沿用 WaitingReview），文字以工位標籤為準。(6) 沒有真的 Editkin 連線。(7) 全域一次只跑一個工作。
 
-### P3-b：走道交接動畫與「收到！」（2026-12-12 派工）
-- 併入審查員 P3-a 四點建議：(a) 可推進的測試用 `TimeProvider`（只用 BCL）取代真實等待；(b) 核准前的重算雜湊也涵蓋 `Inherited` 中有 `Sha256` 的上游成品；(c) `RegisterArtifacts` 拒絕與 `Inherited` 同名的成品；(d) 帳本測試不直接用 `DateTime.Now` 組檔名。
+### P3-b 實作結果（2026-12-12；審查員第 1 輪 PASS，已本機 commit，已派 P3-c；基底 06e0418）
+- 後端：新 `HandoffChoreographer`（`VBear.Core/Handoff`）。送件熊 `WalkingHandoff`（`anchorId`＝接棒熊工位物件 id，`path`＝`WaypointGraph` 最短路徑 `desk-送件`→`desk-接棒`），走完後 `HandoffAcknowledged`（`toBearId`、2000 ms；歸檔不送），送件熊 `WalkingToAnchor` 走回自己工位（路徑反向），再回 `Idle`，手上還有等人看的工作就回 `WaitingReview`。轉移表新增 `Idle→WalkingHandoff`、`WalkingHandoff→WalkingToAnchor`、`WalkingToAnchor→WaitingReview`。
+- 衝突：接棒熊或送件熊正在 Working、交接走路、或還在走回程時，交接排隊（先到先做，不中斷，最久等 60 秒）；待機中（前往休息點／休息中）的熊被叫去接棒會被拉回 Idle（`TryTransitionIf`，若期間被別的狀態改走就不覆蓋）。
+- 前端：沿 `path` 走（`walk.ts`）、手上帶 📁、工位標籤「交給 xx 熊中」、接棒熊「收到！」＋跳一下、回程氣泡「回座位」。中途連線的視窗用快照（`path`／`anchorId`／`stateSince`）畫在正確位置。「交付下一位」沿用 P3-a（依 HandoffGraph 列出、按下後關閉工作台）。
+- P3-a 審查四點建議：(a) `ManualTimeProvider`（tests/VBear.Core.Tests，只用 BCL，Host.Tests 以連結檔共用）；延遲、抵達、2 秒「收到！」、回程都不真的等待；(b) `ApprovalService` 重算雜湊也涵蓋 `Inherited` 且有 `Sha256` 的成品；(c) `RegisterArtifacts` 拒絕與 `Inherited` 同名的產出（另外執行器改動上一棒檔案，工作失敗）；(d) 壞帳本測試改用 `SpendGuard.LedgerPath`，不再用 `DateTime.Now`。
+- 整窗截圖（Photino，暫存 VBEAR2_HOME，curl 上傳並 deliver）：`docs/evidence/p3b-1-departure.png`、`p3b-2-mid-corridor.png`、`p3b-3-arrival-received.png`。
+- 已知限制／誠實註記：(1) 走回程用真實時間，`HandoffDelayMs` 只改「去程」等待；(2) 一次只處理一份工作，所以排隊是佇列順序而非多隻熊並行；(3) 重開 App 後熊都是 Idle，但工作可能仍是 WaitingReview，已用 `Idle→WalkingHandoff` 處理；(4) 「收到！」從視窗收到事件起算 2 秒，中途才連線的視窗看不到；(5) 底部狀態列對回程仍寫「前往休息點」（狀態文字只依狀態）；(6) 回座位氣泡與接棒熊名牌在抵達瞬間會部分重疊；(7) 截圖的上傳與 deliver 用 curl，不是在視窗內點「交付下一位」（按鈕流程由 npm 測試與 P3-a 的整合測試涵蓋，Photino 背景點擊仍不穩）；(8) 核准、HUD 花費是 P3-c／P3-d。
 
 ## Phase 4：未開始
 

@@ -4,6 +4,7 @@ import {
   HubEvents,
   HubMethods,
   type BearStateChanged,
+  type HandoffAcknowledged,
   type Heartbeat,
   type JobView,
   type LayoutChanged,
@@ -14,6 +15,7 @@ import { applyJob, applyJobsSnapshot } from "./jobs";
 import {
   applyBearEvent,
   applyBearsSnapshot,
+  applyHandoffAck,
   bearViews,
   emptyBearsModel,
   newerLayout,
@@ -63,6 +65,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (disposed) return;
       const t = Date.now();
       setModel((m) => applyBearEvent(m, c, t));
+      setNow(t);
+    });
+    connection.on(HubEvents.handoffAcknowledged, (a: HandoffAcknowledged) => {
+      if (disposed) return;
+      const t = Date.now();
+      setModel((m) => applyHandoffAck(m, a, t));
       setNow(t);
     });
     connection.on(HubEvents.jobChanged, (j: JobView) => {
@@ -133,7 +141,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // "收到！" is shown for a few seconds: wake up once when the soonest one runs out.
+  // "收到！" is shown for the two seconds the server names: wake up once when the soonest one runs out.
   useEffect(() => {
     const future = Object.values(model.ackUntil).filter((t) => t > Date.now());
     if (future.length === 0) return;

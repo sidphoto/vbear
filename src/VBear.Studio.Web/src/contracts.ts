@@ -71,6 +71,7 @@ export const HubEvents = {
   bearStateChanged: "BearStateChanged",
   jobChanged: "JobChanged",
   handoffRequested: "HandoffRequested",
+  handoffAcknowledged: "HandoffAcknowledged",
   guardBlocked: "GuardBlocked",
 } as const;
 
@@ -192,6 +193,15 @@ export interface HandoffRequested {
   fromBearId: string;
   toBearId: string;
   utc: string;
+}
+
+/** SignalR HandoffAcknowledged: the job reached the receiver's desk; the receiver shows 「收到！」 for `durationMs`. Not sent for an archive. */
+export interface HandoffAcknowledged {
+  jobId: string;
+  fromBearId: string;
+  toBearId: string;
+  utc: string;
+  durationMs: number;
 }
 
 /** SignalR GuardBlocked: an approval lock closed or refused something (kind approval), or the spend stop blocked a run (kind spend). */

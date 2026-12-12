@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\VBear.Core.Tests\ManualTimeProvider.cs" Link="ManualTimeProvider.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\VBear.Host\VBear.Host.csproj" />
     <ProjectReference Include="..\..\src\VBear.Core\VBear.Core.csproj" />
   </ItemGroup>

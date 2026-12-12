@@ -14,7 +14,8 @@ public enum DeliverOutcome { Accepted, NotFound, WrongState, IllegalTarget }
 /// Takes queued jobs one at a time and runs each with the runner for the bear that holds it. A <see cref="Channel{T}"/>
 /// is the queue; the stored job file is the truth, so after a restart queued jobs run again and jobs that were running
 /// are marked failed. Before a runner starts, the <see cref="SpendGuard"/> must say yes. A handoff puts the job back in
-/// the queue for the next bear; after <paramref name="handoffDelay"/> (the walk, in Phase 3 a fixed wait) that bear starts.
+/// the queue for the next bear. When the job reaches the front of the queue the sender walks (the sink says how long that
+/// takes; <paramref name="walkTimeOverride"/> replaces it, for tests and demos), the job arrives, and then the receiver starts.
 /// One job at a time for the whole studio: enough for now, and the point where per-bear lanes would be added later.
 /// </summary>
 public sealed class Orchestrator(
@@ -23,7 +24,7 @@ public sealed class Orchestrator(
     IOrchestratorSink sink,
     SpendGuard guard,
     TimeProvider? clock = null,
-    TimeSpan handoffDelay = default)
+    TimeSpan? walkTimeOverride = null)
 {
     private sealed record WorkItem(string JobId, string? ArrivedFrom);
 
@@ -117,8 +118,10 @@ public sealed class Orchestrator(
 
         if (arrivedFrom is not null)
         {
-            // The sender is "walking" for a fixed time; then the job is at the receiver's desk.
-            if (handoffDelay > TimeSpan.Zero) await Task.Delay(handoffDelay, _clock, ct);
+            // The sender walks to the receiver's desk, for as long as the route takes; then the job is there.
+            var walk = await sink.HandoffDepartedAsync(job, arrivedFrom, owner, ct);
+            var wait = walkTimeOverride ?? walk ?? TimeSpan.Zero;
+            if (wait > TimeSpan.Zero) await Task.Delay(wait, _clock, ct);
             await sink.HandoffArrivedAsync(job, arrivedFrom, owner, ct);
         }
 
@@ -156,7 +159,8 @@ public sealed class Orchestrator(
         try
         {
             var produced = await runner.RunAsync(request with { Job = running ?? job }, ct);
-            var artifacts = RegisterArtifacts(jobId, produced);
+            VerifyInheritedUntouched(running ?? job);
+            var artifacts = RegisterArtifacts(running ?? job, produced);
             var holdForApproval = BearRole.RequiresApprovalFor(owner);
             var done = store.Update(jobId, j => JobRules.Transition(
                 j, holdForApproval ? JobStatus.AwaitingApproval : JobStatus.WaitingReview, _clock.GetUtcNow(), artifacts: artifacts));
@@ -190,14 +194,31 @@ public sealed class Orchestrator(
         return list;
     }
 
-    /// <summary>Only files the runner named, with a safe name, a known type, really inside the output folder, become artifacts.</summary>
-    private List<Artifact> RegisterArtifacts(string jobId, IReadOnlyList<ProducedFile> produced)
+    /// <summary>The files an earlier bear handed on must still be exactly what was registered; a runner that changed one fails the job.</summary>
+    private void VerifyInheritedUntouched(Job job)
     {
+        foreach (var inherited in job.Inherited.Where(i => i.Artifact.Sha256 is not null))
+        {
+            var file = store.ResolveArtifact(job.Id, inherited.Artifact.Name);
+            if (file is null || Sha256Of(file.Path, file.Bytes) != inherited.Artifact.Sha256)
+                throw new InvalidDataException("上一棒留下的檔案被改動了。");
+        }
+    }
+
+    /// <summary>
+    /// Only files the runner named, with a safe name, a known type, really inside the output folder, become artifacts.
+    /// A name an earlier bear already left on the job is refused: a bear may never overwrite what it was handed.
+    /// </summary>
+    private List<Artifact> RegisterArtifacts(Job job, IReadOnlyList<ProducedFile> produced)
+    {
+        var jobId = job.Id;
         var folder = Path.GetFullPath(store.OutputDirectory(jobId));
         var list = new List<Artifact>();
         foreach (var file in produced)
         {
             if (!JobRules.IsArtifactName(file.Name)) throw new InvalidDataException("成品名稱不合法。");
+            if (job.Inherited.Any(i => string.Equals(i.Artifact.Name, file.Name, StringComparison.Ordinal)))
+                throw new InvalidDataException("成品名稱和上一棒留下的檔案相同，不能覆蓋。");
             var contentType = JobRules.ContentTypeFor(file.Name) ?? throw new InvalidDataException("成品類型不支援。");
             var path = Path.GetFullPath(Path.Combine(folder, file.Name));
             var info = new FileInfo(path);

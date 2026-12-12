@@ -121,6 +121,8 @@ export interface Bubble {
 export function bubbleFor(
   bear: { state: BearState; anchorId: string | null; acknowledging: boolean },
   names: (id: string) => string | undefined,
+  /** True for a workstation id: a bear walking to its own desk is going back to its seat, not to a rest spot. */
+  isDesk: (id: string) => boolean = () => false,
 ): Bubble | null {
   if (bear.acknowledging) return { text: "收到！", tone: "ok" };
   switch (bear.state) {
@@ -129,12 +131,31 @@ export function bubbleFor(
     case "walkingHandoff":
       return { text: `交給${(bear.anchorId && names(bear.anchorId)) || "下一位"}`, tone: "info" };
     case "walkingToAnchor":
+      if (bear.anchorId && isDesk(bear.anchorId)) return { text: "回座位", tone: "info" };
       return { text: `前往${(bear.anchorId && names(bear.anchorId)) || "休息點"}`, tone: "info" };
     case "atAnchor":
       return { text: "休息中", tone: "calm" };
     default:
       return null;
   }
+}
+
+/**
+ * The line a sender's desk shows while it is walking a job to someone: 「交給 圖文熊 中」. The receiver is the bear whose
+ * desk the sender is walking to (`anchorId` of a `walkingHandoff` bear is that desk's object id). Null when no bear is
+ * handing something over from this desk or the receiver cannot be named (then the desk says nothing rather than guess).
+ */
+export function deskHandoffLine(
+  layout: StudioLayout,
+  desk: StudioObject,
+  bears: ReadonlyArray<{ id: string; name: string; state: BearState; anchorId: string | null }>,
+): string | null {
+  if (desk.kind !== "workstation" || !desk.assignedBotId) return null;
+  const sender = bears.find((b) => b.id === desk.assignedBotId);
+  if (!sender || sender.state !== "walkingHandoff" || !sender.anchorId) return null;
+  const receiverDesk = layout.objects.find((o) => o.id === sender.anchorId && o.kind === "workstation");
+  const receiver = bears.find((b) => b.id === receiverDesk?.assignedBotId);
+  return receiver ? `交給${receiver.name}中` : null;
 }
 
 /** The cell an object lands on after being dragged by (dxPx, dyPx), given the on-screen size of one cell. */

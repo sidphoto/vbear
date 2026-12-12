@@ -6,7 +6,7 @@
           v
  VBear.Host  --  ASP.NET Core Minimal API + SignalR
    GET /api/health, /api/studio/*        (REST, see below)
-   hub /hubs/studio  --Heartbeat / LayoutChanged / BearStateChanged / JobChanged / HandoffRequested / GuardBlocked-->  VBear.Studio.Web (React 19)
+   hub /hubs/studio  --Heartbeat / LayoutChanged / BearStateChanged / JobChanged / HandoffRequested / HandoffAcknowledged / GuardBlocked-->  VBear.Studio.Web (React 19)
    static files: Studio.Web build output (src/VBear.Studio.Web/dist, or wwwroot next to the binary)
 ```
 
@@ -74,11 +74,11 @@ States: `idle`, `working`, `waitingReview`, `walkingHandoff`, `walkingToAnchor`,
 
 | From | May go to |
 | --- | --- |
-| `idle` | `working`, `walkingToAnchor` |
+| `idle` | `working`, `walkingToAnchor`, `walkingHandoff` |
 | `working` | `waitingReview`, `idle` |
 | `waitingReview` | `walkingHandoff`, `working`, `idle` |
-| `walkingHandoff` | `idle` |
-| `walkingToAnchor` | `atAnchor`, `idle`, `working` |
+| `walkingHandoff` | `idle`, `walkingToAnchor` |
+| `walkingToAnchor` | `atAnchor`, `idle`, `working`, `waitingReview` |
 | `atAnchor` | `idle`, `working`, `walkingToAnchor` |
 
 ### SignalR events
@@ -91,7 +91,8 @@ Hub `/hubs/studio`. Server to client events below; the only client-to-server met
 | `LayoutChanged` | `LayoutChanged { revision, layout }` (whole `StudioLayout`) | after a saved layout change. Ignore an event whose `revision` is not newer than yours |
 | `BearStateChanged` | `BearStateChanged { bearId, state, fromState, anchorId, path, utcTime }` | a bear changed state; also sent to one client right after it connects, once per bear, with `fromState: null` (this is how every client learns the boot state, all `idle`). `anchorId` and `path` (waypoint ids) are set only for walking states and `atAnchor` |
 | `JobChanged` | `JobView` | a job was created or changed state (queued, running, awaitingApproval, waitingReview, delivered, failed, blocked). The client keeps the copy with the newer `updatedAt` (same instant: the one further along); after (re)connecting it reads `GET /api/jobs` once |
-| `HandoffRequested` | `HandoffRequested { jobId, fromBearId, toBearId, utc }` (`VBear.Core.Handoff`) | a human pressed 交付 and the server accepted it. The sender bear goes `walkingHandoff` (`anchorId` = the receiver) and returns to `idle` on arrival; the receiver goes `working` when it starts. The walking animation is P3-b |
+| `HandoffRequested` | `HandoffRequested { jobId, fromBearId, toBearId, utc }` (`VBear.Core.Handoff`) | a human pressed 交付 and the server accepted it. Only announces the request; the walk starts when the job reaches the front of the queue (see below) |
+| `HandoffAcknowledged` | `HandoffAcknowledged { jobId, fromBearId, toBearId, utc, durationMs }` (`VBear.Core.Handoff`) | the job reached the receiver's desk: the receiver shows 「收到！」 for `durationMs` (2000). Not sent for an archive. The window hides the bubble itself after `durationMs` from when it received the event; a window that connects during the 2 s simply does not show it |
 | `GuardBlocked` | `GuardBlocked { jobId, reason, kind }`, `kind` = `approval` \| `spend` | `approval`: a publish job reached the lock, or an approval was refused (wrong hash, changed content). `spend`: the spend stop blocked a run (the job is `blocked`, `reason` is in zh-TW) |
 
 ### Handoff, approval lock and spend stop (P3-a)
@@ -120,14 +121,14 @@ One job moves along the line editor → design → publish → support → archi
 
 | File | Role |
 | --- | --- |
-| `studio/state.ts` | reducers for bear state and layout: `applyBearEvent`, `applyBearsSnapshot`, `newerLayout`, handoff ack ("收到！" for 3 s after the sender leaves `walkingHandoff`) |
+| `studio/state.ts` | reducers for bear state and layout: `applyBearEvent`, `applyBearsSnapshot`, `newerLayout`, handoff ack (`applyHandoffAck`: 「收到！」 for the 2 s the server names) |
 | `studio/placement.ts` | where a bear stands for each state (waypoint based, walking along `path`), bubble text, drag target cell, grid bounds, `blockedBy` (mirror of the server overlap rule) |
 | `studio/walk.ts` | route points and walking position by elapsed time at 3 cells/s |
 | `studio/Hud.tsx`, `studio/UploadPanel.tsx` | top HUD (3 cells) and the edit-mode upload form |
 | `studio/api.ts` | `moveObject` (`PUT /api/studio/objects/{id}/position`, never throws, zh-TW error and revert), `loadStudio`, `uploadCustomObject` / `checkUploadFile` and `loadHud` / `hudCellText` |
 | `studio/OfficeCanvas.tsx` | the 24x14 floor: percentage-positioned elements inside a container-query box, so it scales with the window; pointer-event drag in edit mode |
 
-Race rule: a `BearStateChanged` event applies when its `utcTime` is not older than the current state; the REST snapshot (loaded after connect and after every reconnect; it carries `anchorId` and `path` as well, so a bear that is mid-walk can be placed) only replaces a bear's state when it is strictly newer, so a snapshot that arrives late never overwrites a newer pushed event. A layout replaces the current one only when its `revision` is newer. All object and bear images come from `/api/studio/assets/{assetId}`. For `walkingHandoff` the front end reads `anchorId` as the receiving bear id (display only; the server does not enforce it; walking itself is P1-d).
+Race rule: a `BearStateChanged` event applies when its `utcTime` is not older than the current state; the REST snapshot (loaded after connect and after every reconnect; it carries `anchorId` and `path` as well, so a bear that is mid-walk can be placed) only replaces a bear's state when it is strictly newer, so a snapshot that arrives late never overwrites a newer pushed event. A layout replaces the current one only when its `revision` is newer. All object and bear images come from `/api/studio/assets/{assetId}`. For `walkingHandoff` `anchorId` is the receiver's desk (a workstation object id) and `path` the route of waypoint ids; the front end names the receiver from the bear assigned to that desk (display only).
 
 ## Exit codes and port fallback
 
@@ -147,3 +148,13 @@ If the configured port is busy (`dotnet run` uses 5248 from `launchSettings.json
 - Editkin is reached only through its external MCP server; its source is never embedded (GPL).
 - No OpenMausBot `enterprise/` code, trademarks or mascots.
 - Packages follow `docs/DEPENDENCIES.md`; adding one needs approval first.
+
+### The handoff walk (P3-b)
+
+`HandoffChoreographer` (`VBear.Core/Handoff`) moves the two bears through the state table; the orchestrator (one sequential queue, so first come first served) calls it through `IOrchestratorSink`:
+
+1. `HandoffDepartedAsync` (when the job reaches the front of the queue): waits (on the `TimeProvider`, at most 60 s) while the receiver or the sender is `working`, in `walkingHandoff` or still walking home from an earlier handoff, so nobody is ever interrupted. A bear that is wandering (`walkingToAnchor` / `atAnchor`) is called back to `idle` with `TryTransitionIf`. Then the sender goes `walkingHandoff` with `anchorId` = the receiver's desk and `path` = the shortest route of the `WaypointGraph` from `desk-<sender>` to `desk-<receiver>`; the walk lasts route length ÷ 3 cells/s (same constant as `walk.ts`). No desk or no route: no walk, the handoff just arrives.
+2. The orchestrator waits that long on the clock (`Studio:Jobs:HandoffDelayMs`, when set, replaces the route time; tests use 0).
+3. `HandoffArrivedAsync`: `HandoffAcknowledged` is published (not for the archive), the sender turns to `walkingToAnchor` (`anchorId` = its own desk, the route reversed) and, after the walk home on its own timer, goes `waitingReview` if it still holds finished work and `idle` otherwise. The receiver starts working at once, it does not wait for the sender to be back.
+
+Front end: the bear is drawn from `path` and `stateSince` (`walkAlong`), carries a 📁 while `walkingHandoff`, the sender's desk label reads 「交給圖文熊中」, the receiver jumps and says 「收到！」, the walk home says 「回座位」. A window that connects mid-walk gets `path`, `anchorId` and `stateSince` from the snapshot and draws the bear at the right place.

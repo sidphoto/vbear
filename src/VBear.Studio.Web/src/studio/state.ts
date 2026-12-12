@@ -7,7 +7,7 @@ export interface BearDynamic {
   /** Epoch milliseconds of when the state began (server clock). */
   sinceMs: number;
   sinceIso: string;
-  /** Walking states: the anchor object id, or for `walkingHandoff` the receiving bear's id. */
+  /** Walking states: the anchor object id; for `walkingHandoff` it is the receiver's desk (a workstation object id). */
   anchorId: string | null;
   path: string[] | null;
 }
@@ -18,13 +18,14 @@ export type BearInfo = Omit<BearSummary, "state" | "stateSince" | "anchorId" | "
 export interface BearsModel {
   roster: BearInfo[] | null;
   dynamic: Record<string, BearDynamic>;
-  /** bearId of the sender -> bearId of the receiver, while a handoff walk is under way. */
+  /** bearId of the sender -> the receiver's desk object id, while a handoff walk is under way. */
   handoffTarget: Record<string, string>;
   /** receiving bearId -> epoch ms until which "收到！" shows. */
   ackUntil: Record<string, number>;
 }
 
-export const ACK_MS = 3000;
+/** How long 「收到！」 shows when the server did not say (it says 2000 in HandoffAcknowledged). */
+export const ACK_MS = 2000;
 
 export const emptyBearsModel = (): BearsModel => ({ roster: null, dynamic: {}, handoffTarget: {}, ackUntil: {} });
 
@@ -37,20 +38,14 @@ const parseMs = (iso: string): number => {
  * Apply a BearStateChanged. An event older than what we already know is ignored, so a late-arriving
  * message can never move a bear backwards. Equal times are accepted (same data, or a quick follow-up).
  */
-export function applyBearEvent(model: BearsModel, ev: BearStateChanged, nowMs: number): BearsModel {
+export function applyBearEvent(model: BearsModel, ev: BearStateChanged, _nowMs?: number): BearsModel {
   const sinceMs = parseMs(ev.utcTime);
   const prev = model.dynamic[ev.bearId];
   if (prev && sinceMs < prev.sinceMs) return model;
 
   const handoffTarget = { ...model.handoffTarget };
-  const ackUntil = { ...model.ackUntil };
   if (ev.state === "walkingHandoff" && ev.anchorId) {
     handoffTarget[ev.bearId] = ev.anchorId;
-  } else if (ev.state === "idle" && prev?.state === "walkingHandoff") {
-    // The sender arrived: the receiving bear answers "收到！".
-    const target = handoffTarget[ev.bearId];
-    if (target) ackUntil[target] = nowMs + ACK_MS;
-    delete handoffTarget[ev.bearId];
   } else if (ev.state !== "walkingHandoff") {
     delete handoffTarget[ev.bearId];
   }
@@ -58,12 +53,22 @@ export function applyBearEvent(model: BearsModel, ev: BearStateChanged, nowMs: n
   return {
     ...model,
     handoffTarget,
-    ackUntil,
     dynamic: {
       ...model.dynamic,
       [ev.bearId]: { state: ev.state, sinceMs, sinceIso: ev.utcTime, anchorId: ev.anchorId, path: ev.path },
     },
   };
+}
+
+/**
+ * The server says the job reached the receiver: its bear shows 「收到！」 until `durationMs` from now. The bubble is timed
+ * from when this window got the message (a window that connects later simply never sees it), and a later ack for the same
+ * bear only ever extends it.
+ */
+export function applyHandoffAck(model: BearsModel, ack: { toBearId: string; durationMs: number }, nowMs: number): BearsModel {
+  const ms = Number.isFinite(ack.durationMs) && ack.durationMs > 0 ? ack.durationMs : ACK_MS;
+  const until = Math.max(model.ackUntil[ack.toBearId] ?? 0, nowMs + ms);
+  return { ...model, ackUntil: { ...model.ackUntil, [ack.toBearId]: until } };
 }
 
 /**

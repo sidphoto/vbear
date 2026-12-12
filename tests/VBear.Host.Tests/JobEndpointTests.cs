@@ -453,10 +453,12 @@ public class JobEndpointTests
     {
         using var fx = Fixture(handoffMs: 500, delayMs: 400);
         var handoffs = new List<HandoffRequested>();
-        var states = new List<(string Bear, BearState State, string? Anchor)>();
+        var acks = new List<HandoffAcknowledged>();
+        var states = new List<(string Bear, BearState State, string? Anchor, IReadOnlyList<string>? Path)>();
         await using var hub = fx.Connect();
         hub.On<HandoffRequested>(StudioHub.HandoffRequestedEvent, h => { lock (handoffs) handoffs.Add(h); });
-        hub.On<BearStateChanged>(StudioHub.BearStateChangedEvent, c => { lock (states) states.Add((c.BearId, c.State, c.AnchorId)); });
+        hub.On<HandoffAcknowledged>(StudioHub.HandoffAcknowledgedEvent, a => { lock (acks) acks.Add(a); });
+        hub.On<BearStateChanged>(StudioHub.BearStateChangedEvent, c => { lock (states) states.Add((c.BearId, c.State, c.AnchorId, c.Path)); });
         await hub.StartAsync();
 
         var job = await Reviewed(fx);
@@ -474,9 +476,20 @@ public class JobEndpointTests
         lock (states)
         {
             var sender = states.Where(s => s.Bear == "editor-bear").ToList();
-            Assert.Equal([BearState.WalkingHandoff, BearState.Idle], sender.Select(s => s.State));
-            Assert.Equal("design-bear", sender[0].Anchor);
+            Assert.Equal([BearState.WalkingHandoff, BearState.WalkingToAnchor, BearState.Idle], sender.Select(s => s.State));
+            // out along the corridors to the receiver's desk, and home along the same way
+            Assert.Equal("ws-design-bear", sender[0].Anchor);
+            Assert.Equal("ws-editor-bear", sender[1].Anchor);
+            Assert.Equal("desk-editor-bear", sender[0].Path![0]);
+            Assert.Equal("desk-design-bear", sender[0].Path![^1]);
+            Assert.True(sender[0].Path!.Count > 2);
+            Assert.Equal(sender[0].Path!.Reverse(), sender[1].Path);
             Assert.Equal([BearState.Working, BearState.WaitingReview], states.Where(s => s.Bear == "design-bear").Select(s => s.State));
+        }
+        lock (acks)
+        {
+            var ack = Assert.Single(acks);
+            Assert.Equal((job.Id, "editor-bear", "design-bear", 2000), (ack.JobId, ack.FromBearId, ack.ToBearId, ack.DurationMs));
         }
     }
 
@@ -556,7 +569,9 @@ public class JobEndpointTests
 
         var ledgers = Path.Combine(fx.Home, "ledger");
         Directory.CreateDirectory(ledgers);
-        File.WriteAllText(Path.Combine(ledgers, $"spend-{DateTime.Now:yyyy-MM-dd}.json"), "garbage");
+        // The ledger's own idea of "today" (its file name and day rule), not the test's: a test run around midnight must not miss it.
+        var guard = fx.Services.GetRequiredService<SpendGuard>();
+        File.WriteAllText(guard.LedgerPath(fx.Services.GetRequiredService<TimeProvider>().GetUtcNow()), "garbage");
         var damaged = (await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!;
         Assert.Equal(("unknown", null), (damaged.Status, damaged.TotalNtd));
     }

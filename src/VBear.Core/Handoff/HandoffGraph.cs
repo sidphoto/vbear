@@ -25,6 +25,12 @@ public static class HandoffGraph
 /// <summary>Pushed when a job is handed on (the sender starts walking). <see cref="ToBearId"/> may be <c>archive</c>.</summary>
 public sealed record HandoffRequested(string JobId, string FromBearId, string ToBearId, DateTimeOffset Utc);
 
+/// <summary>
+/// Pushed when the job reached the receiver's desk: that bear shows 「收到！」 for <see cref="DurationMs"/> (2 seconds).
+/// <see cref="ToBearId"/> is never <c>archive</c> (nobody receives an archive).
+/// </summary>
+public sealed record HandoffAcknowledged(string JobId, string FromBearId, string ToBearId, DateTimeOffset Utc, int DurationMs);
+
 /// <summary>Which lock stopped something.</summary>
 public enum GuardKind
 {

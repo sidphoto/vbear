@@ -6,7 +6,7 @@ using VBear.Core.Jobs;
 namespace VBear.Host;
 
 /// <summary>Moves the bear and tells the windows when the orchestrator starts, finishes or changes a job.</summary>
-public sealed class BearWorkSink(BearRoster roster, StudioNotifier notifier) : IOrchestratorSink
+public sealed class BearWorkSink(BearRoster roster, StudioNotifier notifier, HandoffChoreographer walk) : IOrchestratorSink
 {
     public async Task<bool> BearStartedAsync(string bearId, CancellationToken ct)
     {
@@ -39,34 +39,17 @@ public sealed class BearWorkSink(BearRoster roster, StudioNotifier notifier) : I
 
     public Task JobChangedAsync(Job job, CancellationToken ct) => notifier.JobChangedAsync(JobView.From(job), ct);
 
-    /// <summary>The sender starts walking toward the receiver; windows hear about it. A sender that is not waiting for review (the app was restarted) just does not walk.</summary>
-    public async Task HandoffRequestedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct)
-    {
-        await notifier.HandoffRequestedAsync(new HandoffRequested(job.Id, fromBearId, toBearId, job.UpdatedAt), ct);
-        try
-        {
-            var sender = roster.Summaries().FirstOrDefault(b => b.Id == fromBearId);
-            if (sender?.State == BearState.WaitingReview)
-                await notifier.BearStateChangedAsync(roster.Transition(fromBearId, BearState.WalkingHandoff, anchorId: toBearId), ct);
-        }
-        catch (Exception ex) when (ex is InvalidBearTransitionException or KeyNotFoundException)
-        {
-        }
-    }
+    /// <summary>The job was accepted and is queued. Windows hear about it; nobody walks until the job reaches the front of the queue.</summary>
+    public Task HandoffRequestedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) =>
+        notifier.HandoffRequestedAsync(new HandoffRequested(job.Id, fromBearId, toBearId, job.UpdatedAt), ct);
 
-    /// <summary>The job arrived: the sender stops walking. The receiver starts working through <see cref="BearStartedAsync"/>.</summary>
-    public async Task HandoffArrivedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct)
-    {
-        try
-        {
-            var sender = roster.Summaries().FirstOrDefault(b => b.Id == fromBearId);
-            if (sender?.State == BearState.WalkingHandoff)
-                await notifier.BearStateChangedAsync(roster.Transition(fromBearId, BearState.Idle), ct);
-        }
-        catch (Exception ex) when (ex is InvalidBearTransitionException or KeyNotFoundException)
-        {
-        }
-    }
+    /// <summary>The job is at the front of the queue: the sender walks along the corridor to the receiver's desk.</summary>
+    public Task<TimeSpan?> HandoffDepartedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) =>
+        walk.DepartAsync(job.Id, fromBearId, toBearId, ct);
+
+    /// <summary>The job arrived: the receiver says 「收到！」 and the sender walks home. The receiver starts working through <see cref="BearStartedAsync"/>.</summary>
+    public Task HandoffArrivedAsync(Job job, string fromBearId, string toBearId, CancellationToken ct) =>
+        walk.ArriveAsync(job.Id, fromBearId, toBearId, ct);
 
     public Task GuardBlockedAsync(Job job, string reason, GuardKind kind, CancellationToken ct) =>
         notifier.GuardBlockedAsync(new GuardBlocked(job.Id, reason, kind), ct);

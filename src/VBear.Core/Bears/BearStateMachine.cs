@@ -26,11 +26,11 @@ public sealed class BearStateMachine
 {
     private static readonly IReadOnlyDictionary<BearState, BearState[]> Allowed = new Dictionary<BearState, BearState[]>
     {
-        [BearState.Idle] = [BearState.Working, BearState.WalkingToAnchor],
+        [BearState.Idle] = [BearState.Working, BearState.WalkingToAnchor, BearState.WalkingHandoff],
         [BearState.Working] = [BearState.WaitingReview, BearState.Idle],
         [BearState.WaitingReview] = [BearState.WalkingHandoff, BearState.Working, BearState.Idle],
-        [BearState.WalkingHandoff] = [BearState.Idle],
-        [BearState.WalkingToAnchor] = [BearState.AtAnchor, BearState.Idle, BearState.Working],
+        [BearState.WalkingHandoff] = [BearState.Idle, BearState.WalkingToAnchor],
+        [BearState.WalkingToAnchor] = [BearState.AtAnchor, BearState.Idle, BearState.Working, BearState.WaitingReview],
         [BearState.AtAnchor] = [BearState.Idle, BearState.Working, BearState.WalkingToAnchor],
     };
 

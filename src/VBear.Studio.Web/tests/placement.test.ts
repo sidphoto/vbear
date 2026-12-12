@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BEAR_CELLS, bubbleFor, dragTarget, fitsInGrid, placeBear } from "../src/studio/placement.ts";
+import { BEAR_CELLS, bubbleFor, deskHandoffLine, dragTarget, fitsInGrid, placeBear } from "../src/studio/placement.ts";
 import type { StudioLayout, StudioObject } from "../src/contracts.ts";
 
 const obj = (o: Partial<StudioObject> & Pick<StudioObject, "id" | "gridX" | "gridY">): StudioObject => ({
@@ -129,4 +129,65 @@ test("blockedBy: workstations and anchors cannot overlap each other, decorations
   assert.equal(blockedBy(lay, coffee, 10, 10), undefined);
   assert.equal(blockedBy(lay, sofa, 2, 2), undefined, "a decoration never blocks");
   assert.equal(blockedBy(lay, coffee, 8, 8), undefined, "a decoration is not an obstacle");
+});
+
+// ---- P3-b: the handoff walk across the office ----
+
+const twoDesks: StudioLayout = {
+  ...layout,
+  waypoints: [
+    { id: "desk-editor-bear", gridX: 4, gridY: 6 },
+    { id: "hall-1", gridX: 4, gridY: 8 },
+    { id: "hall-2", gridX: 16, gridY: 8 },
+    { id: "desk-design-bear", gridX: 16, gridY: 6 },
+  ] as StudioLayout["waypoints"],
+  objects: [
+    ...layout.objects,
+    obj({ id: "ws-design-bear", kind: "workstation", gridX: 14, gridY: 2, widthCells: 4, heightCells: 3, assignedBotId: "design-bear" }),
+  ],
+};
+const handoffRoute = ["desk-editor-bear", "hall-1", "hall-2", "desk-design-bear"];
+const walker = { id: "editor-bear", state: "walkingHandoff" as const, anchorId: "ws-design-bear", path: handoffRoute };
+
+test("the handoff walk: starts at the sender's desk, is in the corridor half way, and ends at the receiver's desk", () => {
+  const length = 2 + 12 + 2; // cells
+  const start = placeBear(twoDesks, walker, { nowMs: 5000, sinceMs: 5000 })!;
+  assert.deepEqual([start.x, start.y, start.walking], [3, 4, true]);
+  const mid = placeBear(twoDesks, walker, { nowMs: 5000 + (length / 2 / 3) * 1000, sinceMs: 5000 })!;
+  assert.equal(mid.walking, true);
+  assert.equal(mid.y, 6, "half way (8 cells) is in the corridor row, feet at y=8");
+  assert.ok(mid.x > 3 && mid.x < 15, `in the corridor, got ${mid.x}`);
+  assert.equal(mid.facing, "right");
+  const end = placeBear(twoDesks, walker, { nowMs: 5000 + (length / 3) * 1000 + 1, sinceMs: 5000 })!;
+  assert.deepEqual([end.x, end.y, end.walking], [15, 4, false]);
+});
+
+test("a window that connects mid-walk draws the bear where the server's clock says it is", () => {
+  // the state began 4 s ago on the server; this window only just opened
+  const since = Date.parse("2026-12-12T10:00:00Z");
+  const now = since + 4000; // 12 cells: 2 down, then 10 along the corridor
+  const p = placeBear(twoDesks, walker, { nowMs: now, sinceMs: since })!;
+  assert.equal(p.walking, true);
+  assert.deepEqual([p.x, p.y], [13, 6]);
+});
+
+test("the sender's desk says who it is handing over to while the sender walks, and nothing before or after", () => {
+  const bears = [
+    { id: "editor-bear", name: "剪輯熊", state: "walkingHandoff" as const, anchorId: "ws-design-bear" },
+    { id: "design-bear", name: "圖文熊", state: "idle" as const, anchorId: null },
+  ];
+  const senderDesk = twoDesks.objects.find((o) => o.id === "ws-editor-bear")!;
+  const receiverDesk = twoDesks.objects.find((o) => o.id === "ws-design-bear")!;
+  assert.equal(deskHandoffLine(twoDesks, senderDesk, bears), "交給圖文熊中");
+  assert.equal(deskHandoffLine(twoDesks, receiverDesk, bears), null, "the receiver's desk says nothing");
+  assert.equal(deskHandoffLine(twoDesks, senderDesk, [{ ...bears[0], state: "walkingToAnchor" as const }, bears[1]]), null, "walking home: no longer handing over");
+  assert.equal(deskHandoffLine(twoDesks, senderDesk, [{ ...bears[0], anchorId: "gone" }, bears[1]]), null, "unknown receiver: say nothing rather than guess");
+  assert.equal(deskHandoffLine(twoDesks, twoDesks.objects.find((o) => o.id === "coffee-1")!, bears), null);
+});
+
+test("a bear walking back to its own desk says 回座位, not the name of a rest spot", () => {
+  const names = (id: string) => ({ "ws-editor-bear": "剪輯熊", "coffee-1": "咖啡機" })[id];
+  const isDesk = (id: string) => id.startsWith("ws-");
+  assert.equal(bubbleFor({ state: "walkingToAnchor", anchorId: "ws-editor-bear", acknowledging: false }, names, isDesk)!.text, "回座位");
+  assert.equal(bubbleFor({ state: "walkingToAnchor", anchorId: "coffee-1", acknowledging: false }, names, isDesk)!.text, "前往咖啡機");
 });

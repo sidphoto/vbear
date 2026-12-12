@@ -35,7 +35,8 @@ public sealed class ApprovalService(JobStore store, IOrchestratorSink sink, Time
                 return job;
             }
             // The hash covers what was registered; the files themselves must still be what was registered.
-            foreach (var a in job.Artifacts.Where(a => a.Sha256 is not null))
+            // That includes the files earlier bears handed on (the cover and the clip are what a human actually looked at).
+            foreach (var a in job.Artifacts.Concat(job.Inherited.Select(i => i.Artifact)).Where(a => a.Sha256 is not null))
             {
                 var file = store.ResolveArtifact(job.Id, a.Name);
                 if (file is null || Orchestrator.Sha256Of(file.Path, file.Bytes) != a.Sha256)

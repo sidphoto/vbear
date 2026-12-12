@@ -64,6 +64,12 @@ h1 { margin: 0; font-size: 1.35rem; }
 @keyframes work-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4%); } }
 @media (prefers-reduced-motion: reduce) { .bear.state-working .bear-img, .bear.walking .bear-img { animation: none; } }
 
+.carry { position: absolute; right: 2%; bottom: 22%; z-index: 2; font-size: clamp(14px, 2.2cqw, 30px); line-height: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); animation: carry-sway 0.42s ease-in-out infinite; }
+@keyframes carry-sway { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg) translateY(-6%); } }
+.bear.acknowledging .bear-img { animation: ack-jump 0.5s ease-out 2; }
+@keyframes ack-jump { 0%, 100% { transform: translateY(0); } 35% { transform: translateY(-14%) scaleY(1.04); } 65% { transform: translateY(0) scaleY(0.96); } }
+.desk-handoff { position: absolute; left: 50%; top: -4%; transform: translate(-50%, -140%); z-index: 6; max-width: 150%; white-space: nowrap; font-size: clamp(8px, 1cqw, 13px); line-height: 1.4; padding: 1px 8px; border-radius: 999px; background: rgba(10, 12, 18, 0.9); color: #8ec5ff; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .bear.acknowledging .bear-img, .carry { animation: none; } }
 .bubble {
   position: absolute; left: 50%; top: -4%; transform: translate(-50%, -100%);
   z-index: 30; white-space: nowrap; font-weight: 700; font-size: clamp(9px, 1.35cqw, 17px);

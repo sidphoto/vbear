@@ -9,8 +9,11 @@ public sealed class JobOptions
     /// <summary>How long the fake editor "works". Long enough to see the bear working; tests and demos set it themselves.</summary>
     public int FakeDelayMs { get; set; } = 3000;
 
-    /// <summary>How long a handoff "walk" lasts before the next bear starts (Phase 3: a fixed wait; P3-b walks the real path).</summary>
-    public int HandoffDelayMs { get; set; } = 1500;
+    /// <summary>
+    /// Replaces how long a handoff walk lasts. Not set (the default) means the real walk: route length ÷ 3 cells per second,
+    /// the same speed the pictures use. Tests and demos set a number so nothing waits for a real walk.
+    /// </summary>
+    public int? HandoffDelayMs { get; set; }
 }
 
 /// <summary>Settings under <c>Studio:Guard</c>.</summary>

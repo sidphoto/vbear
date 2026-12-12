@@ -3,7 +3,7 @@ import { assetUrl, type JobView, type StudioLayout, type StudioObject } from "./
 import { moveObject } from "./api";
 import { EditkinLamp } from "./EditkinLamp";
 import { dragHasFiles, EDITOR_BEAR_ID, jobLabel, latestJob } from "./jobs";
-import { BEAR_CELLS, blockedBy, bubbleFor, dragTarget, fitsInGrid, placeBear } from "./placement";
+import { BEAR_CELLS, blockedBy, bubbleFor, deskHandoffLine, dragTarget, fitsInGrid, placeBear } from "./placement";
 import type { BearView } from "./state";
 
 const BEAR_STATE_LABEL: Record<BearView["state"], string> = {
@@ -81,8 +81,19 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
     const names = new Map<string, string>();
     for (const o of layout.objects) names.set(o.id, o.name);
     for (const b of bears) names.set(b.id, b.name);
+    // A handoff walks to the receiver's desk: the bubble names the bear sitting there, not the furniture.
+    for (const o of layout.objects) {
+      if (o.kind === "workstation" && o.assignedBotId) {
+        const owner = bears.find((b) => b.id === o.assignedBotId);
+        if (owner) names.set(o.id, owner.name);
+      }
+    }
     return (id: string) => names.get(id);
   }, [layout, bears]);
+  const isDesk = useMemo(() => {
+    const desks = new Set(layout.objects.filter((o) => o.kind === "workstation").map((o) => o.id));
+    return (id: string) => desks.has(id);
+  }, [layout]);
 
   const objects = useMemo(
     () => [...layout.objects].sort((a, b) => a.zIndex - b.zIndex || a.gridY - b.gridY),
@@ -221,6 +232,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
           // Every bear's desk says what its newest job is doing (a job moves from desk to desk).
           const deskJob = o.kind === "workstation" && o.assignedBotId && !editMode ? latestJob(jobs, o.assignedBotId) : null;
           const jobLine = deskJob ? jobLabel(deskJob) : null;
+          const handingOver = editMode ? null : deskHandoffLine(layout, o, bears);
           return (
             <div
               key={o.id}
@@ -249,7 +261,12 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
               {editMode && <span className="object-tag">{o.name}</span>}
               {isEditorDesk && !editMode && <EditkinLamp />}
               {isEditorDesk && !editMode && dropActive && <div className="drop-hint" data-testid="drop-hint">放開就交給剪輯熊</div>}
-              {jobLine && deskJob && (
+              {handingOver && (
+                <div className="desk-handoff" data-testid="desk-handoff" data-bear={o.assignedBotId ?? undefined}>
+                  {handingOver}
+                </div>
+              )}
+              {!handingOver && jobLine && deskJob && (
                 <div className={`desk-job tone-${jobLine.tone}`} data-testid="desk-job" data-bear={deskJob.bearId} data-status={deskJob.status} title={deskJob.originalName}>
                   {jobLine.label} · {deskJob.originalName}
                 </div>
@@ -262,12 +279,12 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
           const sinceMs = Date.parse(b.stateSince);
           const place = placeBear(layout, b, { nowMs: clock, sinceMs: Number.isNaN(sinceMs) ? clock : sinceMs });
           if (!place) return null;
-          const bubble = bubbleFor(b, nameOf);
+          const bubble = bubbleFor(b, nameOf, isDesk);
           const opensWorkbench = b.id === EDITOR_BEAR_ID && !editMode;
           return (
             <div
               key={b.id}
-              className={`bear state-${b.state}${place.sitting ? " sitting" : " standing"}${place.walking ? " walking" : ""}${opensWorkbench ? " clickable" : ""}`}
+              className={`bear state-${b.state}${b.acknowledging ? " acknowledging" : ""}${place.sitting ? " sitting" : " standing"}${place.walking ? " walking" : ""}${opensWorkbench ? " clickable" : ""}`}
               style={{
                 left: pct(place.x, layout.columns),
                 top: pct(place.y, layout.rows),
@@ -278,6 +295,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
               data-state={b.state}
               data-pose={place.sitting ? "sitting" : "standing"}
               data-walking={place.walking ? "true" : undefined}
+              data-carrying={b.state === "walkingHandoff" ? "true" : undefined}
               {...(opensWorkbench
                 ? {
                     role: "button",
@@ -294,6 +312,11 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
                 <div className={`bubble bubble-${bubble.tone}`} data-testid={`bubble-${b.id}`}>
                   {bubble.text}
                 </div>
+              )}
+              {b.state === "walkingHandoff" && (
+                <span className="carry" data-testid={`carry-${b.id}`} role="img" aria-label="手上拿著文件袋">
+                  📁
+                </span>
               )}
               <img
                 className="bear-img"

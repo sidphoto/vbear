@@ -4,6 +4,7 @@ import {
   ACK_MS,
   applyBearEvent,
   applyBearsSnapshot,
+  applyHandoffAck,
   bearViews,
   emptyBearsModel,
   newerLayout,
@@ -73,22 +74,37 @@ test("a bear nobody reported on shows as idle, the boot state", () => {
   assert.equal(bearViews(m2, T0)![0].state, "idle");
 });
 
-test("after a handoff walk ends, the receiving bear says 收到！ for a few seconds", () => {
+test("the receiving bear says 收到！ only when the server says so, for exactly the time it names", () => {
   let m = applyBearsSnapshot(emptyBearsModel(), [summary("a", "idle", 0), summary("b", "idle", 0)]);
   m = applyBearEvent(m, ev("a", "working", 1), T0);
   m = applyBearEvent(m, ev("a", "waitingReview", 2), T0);
-  m = applyBearEvent(m, ev("a", "walkingHandoff", 3, "b"), T0);
-  assert.equal(bearViews(m, T0)!.find((v) => v.id === "b")!.acknowledging, false, "not before arrival");
+  m = applyBearEvent(m, ev("a", "walkingHandoff", 3, "ws-b"), T0);
+  assert.equal(m.handoffTarget["a"], "ws-b");
+  assert.equal(bearViews(m, T0)!.find((v) => v.id === "b")!.acknowledging, false, "not before the server says arrived");
   const arrival = T0 + 10_000;
-  m = applyBearEvent(m, ev("a", "idle", 4), arrival);
-  assert.equal(bearViews(m, arrival + 100)!.find((v) => v.id === "b")!.acknowledging, true);
-  assert.equal(bearViews(m, arrival + ACK_MS + 1)!.find((v) => v.id === "b")!.acknowledging, false);
+  // the sender turning around is not an acknowledgement by itself
+  m = applyBearEvent(m, ev("a", "walkingToAnchor", 4, "ws-a"), arrival);
+  assert.deepEqual(m.ackUntil, {});
+  m = applyHandoffAck(m, { toBearId: "b", durationMs: 2000 }, arrival);
+  assert.equal(bearViews(m, arrival + 1999)!.find((v) => v.id === "b")!.acknowledging, true);
+  assert.equal(bearViews(m, arrival + 2000)!.find((v) => v.id === "b")!.acknowledging, false);
+  assert.equal(bearViews(m, arrival + 100)!.find((v) => v.id === "a")!.acknowledging, false, "only the receiver");
   assert.equal(m.handoffTarget["a"], undefined);
 });
 
-test("leaving a handoff by any other route does not trigger an acknowledgement", () => {
+test("a missing or silly duration falls back to ACK_MS (2 s), and a repeat only ever extends the bubble", () => {
+  assert.equal(ACK_MS, 2000);
+  let m = applyHandoffAck(emptyBearsModel(), { toBearId: "b", durationMs: 0 }, T0);
+  assert.equal(m.ackUntil["b"], T0 + ACK_MS);
+  m = applyHandoffAck(m, { toBearId: "b", durationMs: 500 }, T0 + 100);
+  assert.equal(m.ackUntil["b"], T0 + ACK_MS, "a shorter later ack does not cut the bubble short");
+  m = applyHandoffAck(m, { toBearId: "b", durationMs: Number.NaN }, T0 + 3000);
+  assert.equal(m.ackUntil["b"], T0 + 3000 + ACK_MS);
+});
+
+test("leaving a handoff by any other route forgets the target and shows no acknowledgement", () => {
   let m = applyBearsSnapshot(emptyBearsModel(), [summary("a", "idle", 0), summary("b", "idle", 0)]);
-  m = applyBearEvent(m, ev("a", "walkingHandoff", 3, "b"), T0);
+  m = applyBearEvent(m, ev("a", "walkingHandoff", 3, "ws-b"), T0);
   m = applyBearEvent(m, ev("a", "working", 4), T0);
   assert.deepEqual(m.ackUntil, {});
   assert.deepEqual(m.handoffTarget, {});

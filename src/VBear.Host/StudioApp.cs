@@ -118,6 +118,17 @@ public static class StudioApp
         });
         builder.Services.AddSingleton(sp => new ApprovalService(sp.GetRequiredService<JobStore>(), sp.GetRequiredService<IOrchestratorSink>(),
             sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<IHandoffEvents, HubHandoffEvents>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("VBear.Handoff");
+            var store = sp.GetRequiredService<JobStore>();
+            var layouts = sp.GetRequiredService<StudioLayoutService>();
+            return new HandoffChoreographer(sp.GetRequiredService<BearRoster>(), () => layouts.Current, sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<IHandoffEvents>(),
+                holdsOtherWork: bearId => store.List().Any(j => j.Owner == bearId && j.Status is JobStatus.WaitingReview or JobStatus.AwaitingApproval),
+                onProblem: (msg, ex) => log.LogWarning(ex, "{Message}", msg));
+        });
         builder.Services.AddSingleton<IOrchestratorSink, BearWorkSink>();
         builder.Services.AddSingleton(sp =>
         {
@@ -130,7 +141,8 @@ public static class StudioApp
             foreach (var role in BearRole.All.Where(r => r.BearId != JobRules.BearIdForEditing))
                 runners[role.BearId] = new FakePassThroughRunner(role.BearId, delay, clock);
             return new Orchestrator(sp.GetRequiredService<JobStore>(), runners, sp.GetRequiredService<IOrchestratorSink>(),
-                sp.GetRequiredService<SpendGuard>(), clock, TimeSpan.FromMilliseconds(Math.Max(0, jobs.HandoffDelayMs)));
+                sp.GetRequiredService<SpendGuard>(), clock,
+                jobs.HandoffDelayMs is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : null);
         });
         builder.Services.AddHostedService<OrchestratorService>();
         // Uploads are limited to 10 MB of picture; leave room for the multipart framing around it.

@@ -3,6 +3,7 @@ using VBear.Core.Handoff;
 using VBear.Core.Jobs;
 using VBear.Data.Guard;
 using VBear.Data.Jobs;
+using VBear.Testing;
 
 namespace VBear.Host.Tests;
 
@@ -20,11 +21,15 @@ public sealed class OrchestratorTests : IDisposable
     {
         public List<string> Log { get; } = [];
         public bool AllowStart { get; set; } = true;
+        /// <summary>What the sink answers when asked how long the sender's walk takes.</summary>
+        public TimeSpan? Walk { get; set; }
         public Task<bool> BearStartedAsync(string bearId, CancellationToken ct) { lock (Log) Log.Add($"start:{bearId}:{AllowStart}"); return Task.FromResult(AllowStart); }
         public Task BearFinishedAsync(string bearId, bool success, CancellationToken ct) { lock (Log) Log.Add($"finish:{bearId}:{success}"); return Task.CompletedTask; }
         public Task JobChangedAsync(Job job, CancellationToken ct) { lock (Log) Log.Add($"job:{job.Status}"); return Task.CompletedTask; }
         public Task HandoffRequestedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"handoff:{from}>{to}"); return Task.CompletedTask; }
+        public Task<TimeSpan?> HandoffDepartedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"depart:{from}>{to}"); return Task.FromResult(Walk); }
         public Task HandoffArrivedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"arrived:{from}>{to}"); return Task.CompletedTask; }
+        public string[] Snapshot() { lock (Log) return [.. Log]; }
         public Task GuardBlockedAsync(Job job, string reason, GuardKind kind, CancellationToken ct) { lock (Log) Log.Add($"guard:{kind}"); return Task.CompletedTask; }
     }
 
@@ -52,14 +57,14 @@ public sealed class OrchestratorTests : IDisposable
         new(store, new Dictionary<string, IAgentRunner> { ["editor-bear"] = runner ?? new FakeEditorRunner(TimeSpan.Zero) }, _sink, guard ?? Guard());
 
     /// <summary>An orchestrator with the real fake runners for every bear, as the host wires it.</summary>
-    private Orchestrator MakeAll(JobStore store, SpendGuard? guard = null) =>
+    private Orchestrator MakeAll(JobStore store, SpendGuard? guard = null, TimeProvider? clock = null, TimeSpan? walkOverride = null) =>
         new(store, new Dictionary<string, IAgentRunner>
         {
             ["editor-bear"] = new FakeEditorRunner(TimeSpan.Zero),
             ["design-bear"] = new FakePassThroughRunner("design-bear", TimeSpan.Zero),
             ["publish-bear"] = new FakePassThroughRunner("publish-bear", TimeSpan.Zero),
             ["support-bear"] = new FakePassThroughRunner("support-bear", TimeSpan.Zero),
-        }, _sink, guard ?? Guard());
+        }, _sink, guard ?? Guard(), clock, walkOverride);
 
     [Fact]
     public async Task Fake_runner_takes_a_job_from_queued_to_waiting_review_with_a_registered_preview()
@@ -265,6 +270,166 @@ public sealed class OrchestratorTests : IDisposable
         Assert.DoesNotContain(_sink.Log, l => l.StartsWith("finish")); // and the bear is not told it finished
     }
 
+    // ---- Phase 3 (P3-b): the walk is on the clock, and a bear never overwrites what it was handed ----
+
+    private static async Task Eventually(Func<bool> condition, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException(what);
+            await Task.Delay(2);
+        }
+    }
+
+    private async Task<(JobStore Store, Orchestrator Orch, ManualTimeProvider Clock, Job Job)> ReviewedAtEditor(TimeSpan? walkOverride = null)
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 12, 9, 0, 0, TimeSpan.Zero));
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = MakeAll(store, clock: clock, walkOverride: walkOverride);
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        _sink.Log.Clear();
+        return (store, orch, clock, store.Get(job.Id)!);
+    }
+
+    [Fact]
+    public async Task The_receiver_starts_only_when_the_walk_time_has_passed_on_the_clock()
+    {
+        var (store, orch, clock, job) = await ReviewedAtEditor();
+        _sink.Walk = TimeSpan.FromSeconds(4);
+        await orch.DeliverAsync(job.Id, "design-bear", CancellationToken.None);
+        var processing = orch.ProcessAsync(job.Id, CancellationToken.None, "editor-bear");
+
+        await clock.WaitForTimersAsync();
+        Assert.Equal(["handoff:editor-bear>design-bear", "job:Queued", "depart:editor-bear>design-bear"], _sink.Snapshot());
+        clock.Advance(TimeSpan.FromMilliseconds(3999));
+        Assert.False(processing.IsCompleted);
+        Assert.DoesNotContain("arrived:editor-bear>design-bear", _sink.Snapshot());
+
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await processing;
+        Assert.Equal(["depart:editor-bear>design-bear", "arrived:editor-bear>design-bear", "start:design-bear:True"], _sink.Snapshot().Skip(2).Take(3));
+        Assert.Equal(JobStatus.WaitingReview, store.Get(job.Id)!.Status);
+    }
+
+    [Fact]
+    public async Task A_configured_walk_time_replaces_the_route_time_and_zero_means_no_waiting_at_all()
+    {
+        var (_, orch, clock, job) = await ReviewedAtEditor(walkOverride: TimeSpan.FromMilliseconds(100));
+        _sink.Walk = TimeSpan.FromSeconds(60);   // the route would take a minute
+        await orch.DeliverAsync(job.Id, "design-bear", CancellationToken.None);
+        var processing = orch.ProcessAsync(job.Id, CancellationToken.None, "editor-bear");
+        await clock.WaitForTimersAsync();
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+        await processing;
+        Assert.Contains("arrived:editor-bear>design-bear", _sink.Snapshot());
+
+        var (_, orch0, clock0, job0) = await ReviewedAtEditor(walkOverride: TimeSpan.Zero);
+        _sink.Walk = TimeSpan.FromSeconds(60);
+        await orch0.DeliverAsync(job0.Id, "design-bear", CancellationToken.None);
+        await orch0.ProcessAsync(job0.Id, CancellationToken.None, "editor-bear");   // returns without the clock moving
+        Assert.Equal(0, clock0.PendingTimers);
+    }
+
+    [Fact]
+    public async Task A_handoff_with_no_walk_arrives_at_once()
+    {
+        var (_, orch, clock, job) = await ReviewedAtEditor();
+        _sink.Walk = null;   // no route
+        await orch.DeliverAsync(job.Id, "design-bear", CancellationToken.None);
+        await orch.ProcessAsync(job.Id, CancellationToken.None, "editor-bear");
+        Assert.Equal(0, clock.PendingTimers);
+        Assert.Contains("arrived:editor-bear>design-bear", _sink.Snapshot());
+    }
+
+    [Fact]
+    public async Task Handoffs_to_the_same_bear_are_served_first_come_first_served_and_the_second_walk_waits_for_the_first_job_to_finish()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 12, 9, 0, 0, TimeSpan.Zero));
+        var store = new JobStore(_home);
+        var orch = MakeAll(store, clock: clock);
+        _sink.Walk = TimeSpan.FromSeconds(2);
+        using var stop = new CancellationTokenSource();
+        var running = orch.RunAsync(stop.Token);
+
+        var a = Upload(store);
+        var b = Upload(store);
+        orch.Enqueue(a.Id);
+        orch.Enqueue(b.Id);
+        await Eventually(() => store.Get(a.Id)!.Status == JobStatus.WaitingReview && store.Get(b.Id)!.Status == JobStatus.WaitingReview, "both reviewed");
+        _sink.Log.Clear();
+
+        // B is delivered right after A, before A's walk has even begun to finish.
+        await orch.DeliverAsync(a.Id, "design-bear", CancellationToken.None);
+        await orch.DeliverAsync(b.Id, "design-bear", CancellationToken.None);
+        await clock.WaitForTimersAsync();
+        Assert.Contains($"depart:editor-bear>design-bear", _sink.Snapshot());
+        Assert.Equal(1, _sink.Snapshot().Count(l => l.StartsWith("depart:")));   // B is waiting its turn, not walking
+        Assert.Equal(JobStatus.Queued, store.Get(b.Id)!.Status);
+
+        clock.Advance(TimeSpan.FromSeconds(2));   // A arrives and the design bear does A
+        await Eventually(() => store.Get(a.Id)!.Status == JobStatus.WaitingReview, "A done");
+        await clock.WaitForTimersAsync();         // now B walks
+        Assert.Equal(2, _sink.Snapshot().Count(l => l.StartsWith("depart:")));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await Eventually(() => store.Get(b.Id)!.Status == JobStatus.WaitingReview, "B done");
+
+        var arrivals = _sink.Snapshot().Where(l => l.StartsWith("arrived:") || l.StartsWith("finish:design")).ToList();
+        Assert.Equal(["arrived:editor-bear>design-bear", "finish:design-bear:True", "arrived:editor-bear>design-bear", "finish:design-bear:True"], arrivals);
+        await stop.CancelAsync();
+        await running;
+    }
+
+    [Fact]
+    public async Task A_runner_that_changes_a_file_it_was_handed_fails_the_job()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = new Orchestrator(store, new Dictionary<string, IAgentRunner>
+        {
+            ["editor-bear"] = new FakeEditorRunner(TimeSpan.Zero),
+            ["design-bear"] = new LambdaRunner(r =>
+            {
+                var handed = r.Files.Single(f => f.Name == "preview.mp4").Path;
+                var bytes = File.ReadAllBytes(handed);
+                bytes[^1] ^= 0xFF;   // same size, different content
+                File.WriteAllBytes(handed, bytes);
+                File.WriteAllText(Path.Combine(r.OutputDirectory, "design-result.json"), "{}");
+                return Task.FromResult<IReadOnlyList<ProducedFile>>([new ProducedFile("design-result.json")]);
+            }),
+        }, _sink, Guard());
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        await HandTo(orch, store, job.Id, "design-bear");
+
+        var failed = store.Get(job.Id)!;
+        Assert.Equal(JobStatus.Failed, failed.Status);
+        Assert.Contains("InvalidDataException", failed.Error);
+        Assert.Empty(failed.Artifacts);
+    }
+
+    [Fact]
+    public async Task A_runner_cannot_register_a_name_an_earlier_bear_already_left_on_the_job()
+    {
+        var store = new JobStore(_home);
+        var job = Upload(store);
+        var orch = new Orchestrator(store, new Dictionary<string, IAgentRunner>
+        {
+            ["editor-bear"] = new FakeEditorRunner(TimeSpan.Zero),
+            // names the editor's preview.mp4 as its own result, without touching the file
+            ["design-bear"] = new LambdaRunner(_ => Task.FromResult<IReadOnlyList<ProducedFile>>([new ProducedFile("preview.mp4")])),
+        }, _sink, Guard());
+        await orch.ProcessAsync(job.Id, CancellationToken.None);
+        var before = File.ReadAllBytes(store.ResolveArtifact(job.Id, "preview.mp4")!.Path);
+        await HandTo(orch, store, job.Id, "design-bear");
+
+        var failed = store.Get(job.Id)!;
+        Assert.Equal(JobStatus.Failed, failed.Status);
+        Assert.Empty(failed.Artifacts);
+        Assert.Equal(before, File.ReadAllBytes(store.ResolveArtifact(job.Id, "preview.mp4")!.Path));
+        Assert.Equal(["preview.mp4"], failed.Inherited.Select(i => i.Artifact.Name));   // still the editor's
+    }
+
     // ---- Phase 3 (P3-a): handoff, approval lock, spend stop ----
 
     private async Task<Job> HandTo(Orchestrator orch, JobStore store, string jobId, string to)
@@ -302,7 +467,7 @@ public sealed class OrchestratorTests : IDisposable
         Assert.Equal(JobStatus.WaitingReview, done.Status);
         Assert.Equal(["design-result.json"], done.Artifacts.Select(a => a.Name));
         Assert.Equal(
-            ["handoff:editor-bear>design-bear", "job:Queued", "arrived:editor-bear>design-bear", "start:design-bear:True", "job:Running", "finish:design-bear:True", "job:WaitingReview"],
+            ["handoff:editor-bear>design-bear", "job:Queued", "depart:editor-bear>design-bear", "arrived:editor-bear>design-bear", "start:design-bear:True", "job:Running", "finish:design-bear:True", "job:WaitingReview"],
             _sink.Log);
         Assert.Contains("preview.mp4", File.ReadAllText(store.ResolveArtifact(job.Id, "design-result.json")!.Path)); // it was handed the editor's file
     }
@@ -405,6 +570,23 @@ public sealed class OrchestratorTests : IDisposable
         var (outcome, _) = await new ApprovalService(store, _sink).ApproveAsync(held.Id, hashSeenByTheHuman, CancellationToken.None);
         Assert.Equal(ApproveOutcome.ContentChanged, outcome);
         Assert.Equal(JobStatus.AwaitingApproval, store.Get(held.Id)!.Status);
+    }
+
+    [Fact]
+    public async Task Approval_after_a_file_an_earlier_bear_handed_on_was_changed_does_not_open_the_lock()
+    {
+        var (store, _, held) = await HeldAtTheLock();
+        var hashSeenByTheHuman = ApprovalGate.ContentHash(held);
+        var inherited = held.Inherited.Single(i => i.Artifact.Sha256 is not null);
+        var path = store.ResolveArtifact(held.Id, inherited.Artifact.Name)!.Path;
+        var bytes = File.ReadAllBytes(path);
+        bytes[^1] ^= 0xFF;   // same size: the registered hash is the only thing that can tell
+        File.WriteAllBytes(path, bytes);
+
+        var (outcome, _) = await new ApprovalService(store, _sink).ApproveAsync(held.Id, hashSeenByTheHuman, CancellationToken.None);
+        Assert.Equal(ApproveOutcome.ContentChanged, outcome);
+        Assert.Equal(JobStatus.AwaitingApproval, store.Get(held.Id)!.Status);
+        Assert.DoesNotContain(Directory.GetFiles(store.OutputDirectory(held.Id)), f => f.EndsWith("publish-plan.json"));
     }
 
     [Fact]
