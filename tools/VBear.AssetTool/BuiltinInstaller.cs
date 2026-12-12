@@ -75,8 +75,8 @@ public static class BuiltinInstaller
         foreach (var e in entries)
         {
             if (!IdPattern.IsMatch(e.Id)) throw new ArgumentException($"不合法的編號：{e.Id}（只接受 B01 這種格式）。");
-            if (e.Low is > MaxEntryLowThreshold)
-                throw new ArgumentException($"{e.Id} 的 low 不可超過 {MaxEntryLowThreshold}。");
+            if (e.Low is < 0 or > MaxEntryLowThreshold)
+                throw new ArgumentException($"{e.Id} 的 low 必須在 0 到 {MaxEntryLowThreshold} 之間。");
         }
         var dup = entries.GroupBy(e => e.Id).FirstOrDefault(g => g.Count() > 1);
         if (dup is not null) throw new ArgumentException($"編號重複：{dup.Key}");

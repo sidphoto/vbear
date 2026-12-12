@@ -118,6 +118,41 @@ public class WaypointGraphBuilderTests
         }
     }
 
+    [Theory]
+    [InlineData("coffee-1")]
+    [InlineData("charger-1")]
+    public void A_bear_at_a_coffee_machine_or_charger_stands_clear_of_the_object(string anchorId)
+    {
+        var layout = Default();
+        var obj = layout.Objects.Single(o => o.Id == anchorId);
+        var node = layout.Waypoints.Single(w => w.Id == $"anchor-{anchorId}");
+        int bearTop = node.GridY - 2;                       // the bear is 3 rows tall with its feet on the node
+        Assert.True(bearTop >= obj.GridY + obj.HeightCells, $"bear rows {bearTop}..{node.GridY} cover {anchorId} (rows {obj.GridY}..{obj.GridY + obj.HeightCells - 1})");
+        Assert.InRange(node.GridX, obj.GridX, obj.GridX + obj.WidthCells - 1);   // still right in front of it
+        Assert.InRange(node.GridY, 2, layout.Rows - 1);
+    }
+
+    [Fact]
+    public void A_resting_bear_never_stands_on_the_last_row_so_its_name_tag_stays_on_the_floor()
+    {
+        var layout = Default();
+        // Where the old default office had them (one row lower): the bear would have to stand on row 13.
+        var lowCoffee = new StudioObject("old-coffee", "咖啡機", ObjectKind.InteractiveAnchor, AnchorBehavior.Coffee, "coffee", 1, 9, 2, 2, 1, null);
+        var lowSofa = new StudioObject("old-sofa", "沙發", ObjectKind.InteractiveAnchor, AnchorBehavior.Lounge, "sofa", 10, 10, 4, 3, 1, null);
+        var wps = WaypointGraphBuilder.Build([.. layout.Objects.Where(o => o.Kind == ObjectKind.Workstation), lowCoffee, lowSofa], 24, 14);
+        Assert.Equal(layout.Rows - 2, wps.Single(w => w.Id == "anchor-old-coffee").GridY);
+        Assert.Equal(layout.Rows - 2, wps.Single(w => w.Id == "anchor-old-sofa").GridY);
+    }
+
+    [Fact]
+    public void A_bear_on_the_sofa_still_stands_at_its_bottom_edge()
+    {
+        var layout = Default();
+        var sofa = layout.Objects.Single(o => o.Id == "sofa-1");
+        var node = layout.Waypoints.Single(w => w.Id == "anchor-sofa-1");
+        Assert.Equal(sofa.GridY + sofa.HeightCells, node.GridY);
+    }
+
     [Fact]
     public void Moving_an_anchor_moves_its_node_and_the_graph_stays_connected()
     {

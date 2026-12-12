@@ -5,7 +5,9 @@ namespace VBear.Core.Studio;
 /// A waypoint is the cell under a bear's feet; a bear is drawn 3 cells wide and tall around it.
 /// <list type="bullet">
 /// <item><c>desk-{bearId}</c>: in front of each workstation (two rows below its bottom edge).</item>
-/// <item><c>anchor-{objectId}</c>: right in front of each <see cref="ObjectKind.InteractiveAnchor"/> (the row under its bottom edge).</item>
+/// <item><c>anchor-{objectId}</c>: in front of each <see cref="ObjectKind.InteractiveAnchor"/>. A coffee machine or a charger is small,
+/// so its bear stands two rows below its bottom edge and the whole object stays visible (like a desk). A lounge
+/// anchor (the sofa) has the bear right at its bottom edge, sitting on it.</item>
 /// <item><c>hall-{x}</c>: one corridor node per distinct stand column, on a single row just below the desk nodes, chained left to right.</item>
 /// </list>
 /// Every stand node is linked to the corridor node of its column, so any two nodes are connected.
@@ -68,8 +70,14 @@ public static class WaypointGraphBuilder
     public static (int X, int Y) DeskStand(StudioObject desk, int columns, int rows) =>
         Stand(desk.GridX + (desk.WidthCells - 1) / 2, desk.GridY + desk.HeightCells + 2, columns, rows);
 
+    /// <summary>Where a resting bear's feet go. Never below the second-to-last row: its name tag hangs under its feet and must stay on the floor.</summary>
     public static (int X, int Y) AnchorStand(StudioObject anchor, int columns, int rows) =>
-        Stand(anchor.GridX + (anchor.WidthCells - 1) / 2, anchor.GridY + anchor.HeightCells, columns, rows);
+        Stand(anchor.GridX + (anchor.WidthCells - 1) / 2,
+            Math.Min(anchor.GridY + anchor.HeightCells + AnchorStandGap(anchor), Math.Max(rows - 2, 0)), columns, rows);
+
+    /// <summary>Rows between an anchor's bottom edge and the bear's feet: 2 keeps a small object clear of the bear, 0 sits on it.</summary>
+    private static int AnchorStandGap(StudioObject anchor) =>
+        anchor.Behavior is AnchorBehavior.Coffee or AnchorBehavior.Charge ? 2 : 0;
 
     /// <summary>Keeps the whole 3×3 bear inside the grid: one cell in from the sides, two rows from the top.</summary>
     private static (int X, int Y) Stand(int x, int y, int columns, int rows) =>

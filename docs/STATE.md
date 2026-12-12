@@ -182,7 +182,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 ### 待決／可清理（刪任何東西都要先列清單，經負責人交 CEO 轉董事長同意）
 - `src/VBear.Agents/FakePassThroughRunner.cs`：P3-c 起不再接進正式流程，保留當測試替身（相關測試照舊，不改名、不刪）。是否刪除，P3-d 收尾時由負責人一併提出，同意前不動。（負責人 2026-12-12 13:42 決定）
 
-## Phase 4：進行中（P4-a 已本機 commit `3158edf`；P4-b 已本機 commit `654b50c`；P4-c 已本機 commit `8a817af`；P4-d 已本機 commit `954733a`；P4-e 已實作、只 stage、待審查員）
+## Phase 4：進行中（P4-a 已本機 commit `3158edf`；P4-b 已本機 commit `654b50c`；P4-c 已本機 commit `8a817af`；P4-d 已本機 commit `954733a`；P4-e 已本機 commit `a51154a`；P4-f 已實作、只 stage、待審查員）
 
 ### P4-a 實作結果（2026-12-12；審查員第 2 輪 PASS，本機 commit；基底 fcf3b2b）
 - 多工作並行：`Orchestrator` 每隻熊一條處理線（Channel＋worker），不同熊同時做不同工作、同熊排隊、同一份工作仍依 HandoffGraph 一步一步走；並行上限 `Studio:Jobs:MaxParallel`（預設 4，夾在 1–64）。`HandoffChoreographer` 改成以 jobId 記路程並加出發閘門，兩份交接同時進行互不覆蓋。
@@ -223,7 +223,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - **Finder 拖檔：這次沒有成功（誠實記錄）**。開了 Finder 視窗（資料夾 `/tmp/vb2-p4d/drop`，內有 demo.mp4），VBear 視窗在另一個螢幕；用 `mcp__computer__drag` 試了三次：背景模式 2 次（座標換算修正後第 2 次落點正確）、前景模式 1 次（會移動實體滑鼠）。Finder 的檔案有被點選（`p4d-3-finder-file-selected-after-drag.png`），但沒有產生真正的拖放工作階段，放開後 VBear 沒收到任何上傳（`GET /api/jobs` 為 `[]`，`p4d-2-finder-drag-attempt-no-drop.png`）。原因判斷：自動化送的是合成滑鼠事件，不會讓 Finder 啟動 macOS 的拖放工作階段。**沒有用 curl 假冒**。P2-b 起前端的 drop 處理只有以程式送事件和 curl 上傳驗證過；真人 Finder 拖入仍未驗證，需要董事長手動拖一次確認。
 - 已知限制：(1) 沒有任何真實執行器可以真的跑（Editkin 流程未做），real 模式對剪輯熊永遠拒絕；(2) 費用預估是設定值，不是量測值；(3) 只有剪輯熊有真實執行器位置；(4) P4-c 審查的選用建議「輸出資料夾上層 symlink 檢查」沒做（macOS 暫存資料夾本來就在 symlink 後，會誤擋）；「檔案大小剛好等於上限」現況就是拒絕（`>=`），不用改；(5) dry-run 計畫檔會跟著交接成為下一隻熊繼承的檔案；(6) Finder 拖檔未能自動化驗證（見上）。
 
-### P4-e 實作結果（2026-12-12；只 stage、未 commit，待審查員；基底 954733a）
+### P4-e 實作結果（2026-12-12；審查員第 1 輪 PASS 後本機 commit `a51154a0351061034c08ad938bac5358d890c987`；基底 954733a）
 - 第二批真圖 B09–B16 入庫（同 B01–B08 做法：`raw/` 唯讀、`keyed/` 由 `tools/VBear.AssetTool install` 產生、`keyed/report.json`、`SOURCES.md` 逐列 sha256）。B09 喝咖啡熊、B10 滑手機熊、B11 充電熊（四隻熊通用待機姿勢）；B12 工位桌＝desk、B13 沙發＝sofa、B14 咖啡機＝coffee、B15 充電座＝charger、B16 盆栽＝plant。`manifest.json` 這五個物件的第一候選改成 keyed PNG，原佔位 SVG 保留當退路；B09–B11 同樣「keyed 優先、佔位 SVG 退路」。
 - 去背：背景 #0047BB。B10、B11、B12、B16 的深色輪廓線之間有窄縫，預設門檻會留下藍邊，所以 `InstallEntry` 新增單檔 `Low`（上限 90，超過在寫任何檔之前就拒絕），這四張用 85；其他維持全域預設。每張最小保留距離（report.json）：B09 117.3、B10 100.3、B11 102.7、B12 102.5、B13 140.0、B14 110.5、B15 96.0、B16 86.3，全部 ≥ 80；封閉背景殘留區：B09 0、B10 0、B11 3、B12 7、B13 0、B14 0、B15 0、B16 10（逐一放大看過，都是真實的透空縫隙，沒有藍色殘留）。深／淺底總覽與邊緣放大圖已看過。
 - 待機姿勢：熊在 Coffee／Lounge／Charge 錨點上（`atAnchor`，不是走動中）時畫 B09／B10／B11，不論是哪一隻熊；名牌（`.bear-name`，底色＝該熊的角色色）在這三種姿勢下放大並加白框，整窗截圖看得到是誰。其餘狀態維持原本站姿／坐姿。`placement.ts` 新增 `idlePoseFor`。
@@ -231,6 +231,14 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 測試：`dotnet build` 0 警告 0 錯誤；xunit AssetTool 62、Core 183、Data 110、Host 283、Mcp 43（共 681，P4-d 為 676）；`dotnet test VBear.sln` 整個方案連跑 3 次（其中 1 次 `--blame-hang-timeout 60s`）全過、無掛死；`npm test` 102；`npm run build` 成功。
 - 整窗截圖（Photino，自己看過）：`docs/evidence/p4e-office-all-objects.png`（五種真物件都看得到）、`p4e-office-idle-anchors.png`（三隻熊分別在充電座／沙發／咖啡機，名牌清楚）；去背檢視：`p4e-keyed-overview-dark.png`、`p4e-keyed-overview-light.png`、`p4e-keyed-edges-dark.png`、`p4e-keyed-edges-light.png`。
 - 已知限制：(1) 第一批 B05（79.2）、B06（65.7）、B07（71.6）最小距離低於 80，是先前已接受的，這次沒動；(2) B10 手機機身與 B15 深灰藍是真實美術顏色，距離分別 115／118，不是殘留；(3) 熊在錨點時咖啡機／充電座會被熊部分遮住（要看清楚物件請看 all-objects 那張）；(4) 錨點待機姿勢是前端依「在錨點」判斷，後端沒有新的狀態；(5) 截圖用縮短的 `Studio__IdleWanderSeconds`／`AnchorDwellSeconds` 讓熊走到錨點，是測試用設定，不改預設值。
+
+### P4-f 實作結果（2026-12-12；只 stage、未 commit，待審查員；基底 a51154a）
+- 單檔 `Low` 防呆：`BuiltinInstaller.Install` 現在 `e.Low is < 0 or > MaxEntryLowThreshold`（0～90）一律拒絕，在讀任何檔、建 `keyed/` 之前就丟 `ArgumentException`（整批只要有一個壞就整批不動）。測試：−0.001、−1、−85、91 拒絕且不建資料夾／不寫 report；0 與 90 接受並記進 report；後面的項目有壞值時前面的也不寫。
+- 預設時間實看（不改 `IdleWanderSeconds` 30 秒、`AnchorDwellSeconds` 20 秒）：兩次啟動都一樣——熊閒置滿 30 秒後出發，**啟動後約 33～34 秒**第一隻熊走到待機錨點（第 1 次：閒置起點 07:59:54Z、剪輯熊 08:00:27Z 到充電座、圖文熊 08:00:28Z 到沙發、發布熊 08:00:31Z 到咖啡機；第 2 次：閒置 08:03:10Z、剪輯熊與圖文熊 08:03:44Z、發布熊 08:03:48Z）；客服熊當時仍閒置。遠低於 10 分鐘，不需要改設定。
+- 熊擋住咖啡機／充電座：原因是錨點站位的腳點在物件底邊正下方一列，3×3 的熊剛好蓋住 2×2 的物件。改法（後端，`WaypointGraphBuilder.AnchorStand`）：咖啡機、充電座的熊站在物件底邊下兩列（跟工位一樣，整個物件看得到）；沙發（Lounge）維持坐在沙發上；腳點最低只到倒數第二列（名牌掛在腳下，否則會被切出地板）。預設佈局的咖啡機與充電座上移一列（`gridY` 9→8），這樣站位剛好在倒數第二列。路網是每次由物件位置推導的，不需要資料遷移；**已經存在資料庫裡的舊佈局**（咖啡機／充電座在第 9 列）不會自動上移，熊會站在倒數第二列、蓋住物件下半部，名牌仍在地板內；要完全不被蓋住，把它們往上拖一列即可。
+- 測試：Core 新增 3 個（咖啡機／充電座的熊離開物件、沙發維持原位、舊佈局腳點不超過倒數第二列）、AssetTool 新增 7 個展開測試；xunit AssetTool 69、Core 187、Data 110、Host 283、Mcp 43（共 692，P4-e 為 681）；`dotnet test VBear.sln` 整個方案連跑 3 次（其中 1 次 `--blame-hang-timeout 60s`）全過；`npm test` 102；`npm run build` 成功；`dotnet build` 0 警告 0 錯誤。
+- 截圖（自己看過）：Photino 整窗＝`p4f-before-anchors-covered.png`（改前：預設時間，咖啡機與充電座被熊蓋住）、`p4f-idle-default-1.png`（同一張，改前預設時間實看）、`p4f-after-anchors-clear.png`（改後：三隻熊在三個錨點，咖啡機與充電座完整可見，名牌在地板內；這張為了少等用縮短的 `IdleWanderSeconds=2`、`AnchorDwellSeconds=900`，視窗在高解析螢幕上，所以尺寸不同）、`p4f-idle-default-2.png`（改後、預設時間，啟動約 52 秒時，視窗被縮小成 714×471）；網頁截圖（無頭瀏覽器開 localhost，不是 Photino）＝`p4f-web-objects-clear.png`（五種物件全部清楚可見）。
+- 已知限制：(1) 熊剛抵達錨點、B09 圖第一次載入時，曾有一次截圖中熊短暫看不到（只剩名牌與氣泡），下一張就正常；沒有加預載，原因判斷為首次載入的瞬間；(2) 舊佈局不會自動搬（見上）；(3) 站位氣泡「休息中」仍會蓋到物件下緣一小部分；(4) 前後比較的視窗尺寸不同；(5) 預設等待只量了兩次。
 
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。

@@ -145,6 +145,43 @@ public sealed class BuiltinInstallerTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_root, "keyed")));
     }
 
+    [Theory]
+    [InlineData(-0.001)]
+    [InlineData(-1)]
+    [InlineData(-85)]
+    [InlineData(91)]
+    public void APerFileLowOutsideZeroToTheCapIsRefusedBeforeAnythingIsReadOrWritten(double low)
+    {
+        // No raw file exists: a refusal must come from the entry check, not from a missing file.
+        var ex = Assert.Throws<ArgumentException>(() =>
+            BuiltinInstaller.Install(_root, [new("B10", "#0047BB", Low: low)], new KeyingOptions()));
+        Assert.Contains("low", ex.Message);
+        Assert.False(Directory.Exists(Path.Combine(_root, "keyed")));
+        Assert.False(File.Exists(Path.Combine(_root, "keyed", "report.json")));
+    }
+
+    [Fact]
+    public void ABadLowOnLaterEntryStopsTheWholeBatchBeforeAnyFileIsWritten()
+    {
+        MakeRaw("B01", KeyingOptions.DefaultBackground);
+        MakeRaw("B02", KeyingOptions.DefaultBackground);
+        Assert.Throws<ArgumentException>(() =>
+            BuiltinInstaller.Install(_root, [new("B01", "#0047BB"), new("B02", "#0047BB", Low: -5)], new KeyingOptions()));
+        Assert.False(Directory.Exists(Path.Combine(_root, "keyed")));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(90)]
+    public void APerFileLowAtTheBoundariesIsAccepted(double low)
+    {
+        MakeRaw("B10", KeyingOptions.DefaultBackground);
+        var result = BuiltinInstaller.Install(_root, [new("B10", "#0047BB", Low: low)], new KeyingOptions());
+        Assert.Single(result.Files);
+        Assert.Equal(low, result.Files[0].Low);
+        Assert.True(File.Exists(Path.Combine(_root, "keyed", "B10.png")));
+    }
+
     [Fact]
     public void MissingRawFileFailsBeforeAnythingIsWritten()
     {
