@@ -96,6 +96,17 @@ test("the approve button is only on for a job at the lock with a hash and no uns
   assert.doesNotMatch(done.reason, /已發布/);
 });
 
+test("after a revoke the approve button is on again and says it is a new approval (已收回，尚未重新核准)", () => {
+  const log = [{ kind: "approved", utc: "2026-12-12T05:00:00Z", detail: null }, { kind: "revoked", utc: "2026-12-12T05:01:00Z", detail: "x" }];
+  const g = approveGate(job({ log }), false);
+  assert.equal(g.enabled, true);
+  assert.match(g.reason, /已收回，尚未重新核准/);
+  assert.match(g.reason, /新的內容摘要/);
+  assert.doesNotMatch(g.reason, /已發布/);
+  assert.equal(approveGate(job({ log }), true).enabled, false, "unsaved edits still block it");
+  assert.equal(approveGate(job({ log }), false).enabled && approveGate(job({ log: [] }), false).reason !== g.reason, true);
+});
+
 test("findArtifact looks at own and inherited files by exact name; the cache key changes with size", () => {
   assert.equal(findArtifact(job(), "publish-draft.json")!.bytes, 100);
   assert.equal(findArtifact(job(), "design-copy.json")!.bytes, 50);

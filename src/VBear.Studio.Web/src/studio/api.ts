@@ -305,6 +305,32 @@ export const retryJob = (id: string, fetchImpl: FetchLike = (i, o) => fetch(i, o
 export const cancelJob = (id: string, fetchImpl: FetchLike = (i, o) => fetch(i, o)) =>
   postJobAction(id, "cancel", "已解除，這個工作不會再執行，歷史還留著。", "解除失敗", fetchImpl);
 
+/** POST /api/jobs/{id}/revoke (收回核准): an approved publish job that was not handed on goes back to the lock. Body: confirm. */
+export async function revokeJob(
+  id: string,
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+): Promise<{ ok: boolean; message: string; job?: JobView }> {
+  try {
+    const res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    });
+    if (res.ok) {
+      let job: JobView | undefined;
+      try {
+        job = (await res.json()) as JobView;
+      } catch {
+        job = undefined; // the same news arrives over SignalR
+      }
+      return { ok: true, message: "已收回核准。這個工作回到核准關卡，要重新核准才能交給客服熊。", job };
+    }
+    return { ok: false, message: await errorMessage(res, `收回失敗（HTTP ${res.status}）。`) };
+  } catch {
+    return { ok: false, message: "連不上辦公室服務，沒有收回。" };
+  }
+}
+
 /**
  * POST /api/jobs/{id}/approve: opens the approval lock for exactly the content the person saw (`contentHash`).
  * The server refuses (409) when the content changed since. Approving is a simulation: nothing is published.

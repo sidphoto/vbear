@@ -25,7 +25,7 @@ public enum JobStatus
     Cancelled,
 }
 
-/// <summary>One thing that happened to a job outside the handoff line: <c>blocked</c>, <c>retried</c> or <c>cancelled</c>. Kept for good.</summary>
+/// <summary>One thing that happened to a job outside the handoff line: <c>blocked</c>, <c>retried</c>, <c>cancelled</c>, <c>approved</c> or <c>revoked</c>. Kept for good.</summary>
 public sealed record JobLogEntry(string Kind, DateTimeOffset Utc, string? Detail);
 
 /// <summary>A file a runner produced. Only artifacts listed on the job can be fetched over HTTP.</summary>
@@ -164,8 +164,31 @@ public static partial class JobRules
         JobStatus.Blocked => [.. job.Log, new JobLogEntry("blocked", now, error)],
         JobStatus.Queued when job.Status == JobStatus.Blocked => [.. job.Log, new JobLogEntry("retried", now, null)],
         JobStatus.Cancelled => [.. job.Log, new JobLogEntry("cancelled", now, error)],
+        JobStatus.WaitingReview when job.Status == JobStatus.AwaitingApproval => [.. job.Log, new JobLogEntry("approved", now, null)],
         _ => job.Log,
     };
+
+    /// <summary>
+    /// Takes an approval back (P4-b). Only publish work that was approved and has not been handed on can be taken back: it
+    /// returns to <see cref="JobStatus.AwaitingApproval"/> with no approval, <paramref name="artifacts"/> as its new file list
+    /// (the approved plan renamed to a revoked record) and a <c>revoked</c> entry in the log. Throws
+    /// <see cref="InvalidJobTransitionException"/> for anything else (a job already handed to the next bear or archived is no
+    /// longer <see cref="JobStatus.WaitingReview"/> with this holder, so it can never be taken back).
+    /// </summary>
+    public static Job Revoke(Job job, DateTimeOffset now, IReadOnlyList<Artifact> artifacts, string? detail)
+    {
+        if (job.Status != JobStatus.WaitingReview || !BearRole.RequiresApprovalFor(job.Owner) || job.Approval is null)
+            throw new InvalidJobTransitionException(job.Id, job.Status, JobStatus.AwaitingApproval);
+        return job with
+        {
+            Status = JobStatus.AwaitingApproval,
+            UpdatedAt = now,
+            Error = null,
+            Artifacts = [.. artifacts],
+            Approval = null,
+            Log = [.. job.Log, new JobLogEntry("revoked", now, detail)],
+        };
+    }
 
     /// <summary>
     /// Hands a reviewed job to the next bear: it becomes <see cref="JobStatus.Queued"/> for <paramref name="toBearId"/>,

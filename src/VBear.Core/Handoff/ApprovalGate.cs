@@ -28,6 +28,11 @@ public static class ApprovalGate
     public const string DraftName = "publish-draft.json";
     public const string PlanName = "publish-plan.json";
 
+    /// <summary>A plan that was approved and then taken back is kept under <c>publish-plan.revoked-&lt;time&gt;.json</c>, never deleted.</summary>
+    public const string RevokedPlanPrefix = "publish-plan.revoked-";
+
+    public static bool IsRevokedPlan(string artifactName) => artifactName.StartsWith(RevokedPlanPrefix, StringComparison.Ordinal);
+
     /// <summary>The words every window must use. Phase 3 never publishes anything, so it must never say it did.</summary>
     public const string SimulatedLabel = "已核准（模擬，未實際發布）";
 

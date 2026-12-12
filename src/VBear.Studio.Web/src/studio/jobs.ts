@@ -79,6 +79,7 @@ export function jobLabel(job: JobView): { label: string; tone: JobTone } {
   if (job.status === "running") return { label: RUNNING_TEXT[job.stage] ?? "處理中", tone: "busy" };
   if (job.status === "delivered" && job.stage === "archived") return { label: "已歸檔", tone: "ok" };
   if (job.status === "waitingReview" && job.approval) return { label: job.approval.label, tone: "ok" };
+  if (isRevoked(job)) return { label: REVOKED_LABEL, tone: "attention" };
   return jobStatusText(job.status);
 }
 
@@ -88,7 +89,26 @@ export const isStopped = (job: JobView): boolean => job.status === "failed" || j
 /** Only a blocked job has 「重跑」 and 「解除」; a failed one was a crash and a cancelled one is final. */
 export const canRecover = (job: JobView | null): boolean => job?.status === "blocked";
 
-const LOG_TEXT: Record<string, string> = { blocked: "被擋下", retried: "按了重跑", cancelled: "按了解除" };
+const LOG_TEXT: Record<string, string> = {
+  blocked: "被擋下", retried: "按了重跑", cancelled: "按了解除", approved: "核准了（模擬，未實際發布）", revoked: "收回了核准",
+};
+
+/** The words every window uses for a publish job whose approval was taken back and not given again yet. */
+export const REVOKED_LABEL = "已收回，尚未重新核准";
+
+/** True for a publish job at the lock whose latest approval event is a revoke: it was approved once and taken back. */
+export function isRevoked(job: JobView | null): boolean {
+  if (!job || job.status !== "awaitingApproval") return false;
+  const last = [...(job.log ?? [])].reverse().find((e) => e.kind === "approved" || e.kind === "revoked");
+  return last?.kind === "revoked";
+}
+
+/** 「收回核准」 is offered while an approved publish job still sits with the publish bear. The server has the last word (409 otherwise). */
+export const canRevoke = (job: JobView | null): boolean =>
+  !!job && job.status === "waitingReview" && job.bearId === "publish-bear" && !!job.approval;
+
+/** An approved plan that was taken back is kept as a record under this name; it is not a result to hand on. */
+export const isRevokedPlanName = (name: string): boolean => name.startsWith("publish-plan.revoked-");
 
 /** One line of a job's log for people: what happened, and the server's own words when it gave any. */
 export function logLine(entry: JobLogEntry): string {

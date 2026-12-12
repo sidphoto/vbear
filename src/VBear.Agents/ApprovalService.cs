@@ -9,6 +9,9 @@ namespace VBear.Agents;
 /// <summary>What <see cref="ApprovalService.ApproveAsync"/> decided.</summary>
 public enum ApproveOutcome { Approved, NotFound, WrongState, HashMismatch, ContentChanged, NoDraft }
 
+/// <summary>What <see cref="ApprovalService.RevokeAsync"/> decided.</summary>
+public enum RevokeOutcome { Revoked, NotFound, WrongState, FileNotTrusted }
+
 /// <summary>
 /// Opens the approval lock for one job, once a human asks. It checks that the job is waiting at the lock, that the hash
 /// they send is the hash of what is on disk right now, and then writes <c>publish-plan.json</c>, the only result, marked
@@ -68,6 +71,63 @@ public sealed class ApprovalService(JobStore store, IOrchestratorSink sink, Time
         if (outcome == ApproveOutcome.Approved) await sink.JobChangedAsync(updated, ct);
         else if (outcome is ApproveOutcome.HashMismatch or ApproveOutcome.ContentChanged)
             await sink.GuardBlockedAsync(updated, "內容和你核准時看到的不一樣，鎖沒有打開。請重新檢視再核准。", GuardKind.Approval, ct);
+        return (outcome, updated);
+    }
+
+    /// <summary>
+    /// Takes an approval back, as long as the job still sits with the publish bear (not handed to the next bear, not archived).
+    /// The approved <c>publish-plan.json</c> is not deleted: it is renamed to <c>publish-plan.revoked-&lt;time&gt;.json</c> and stays
+    /// in the job's file list as a record. The job goes back to the approval lock; approving again needs the new content hash.
+    /// The check and the change happen inside one store update, so a handoff and a revoke that arrive together cannot both win.
+    /// </summary>
+    public async Task<(RevokeOutcome Outcome, Job? Job)> RevokeAsync(string jobId, CancellationToken ct)
+    {
+        var outcome = RevokeOutcome.Revoked;
+        string? movedFrom = null, movedTo = null;
+        Job? updated;
+        try
+        {
+            updated = store.Update(jobId, job =>
+            {
+                if (job.Status != JobStatus.WaitingReview || !BearRole.RequiresApprovalFor(job.Owner) || job.Approval is null)
+                {
+                    outcome = RevokeOutcome.WrongState;
+                    return job;
+                }
+                var plan = store.ResolveArtifact(job.Id, ApprovalGate.PlanName);
+                var registeredPlan = job.Artifacts.FirstOrDefault(a => a.Name == ApprovalGate.PlanName);
+                if (plan is null || registeredPlan is null
+                    || (registeredPlan.Sha256 is not null && Orchestrator.Sha256Of(plan.Path, plan.Bytes) != registeredPlan.Sha256))
+                {
+                    outcome = RevokeOutcome.FileNotTrusted;
+                    return job;
+                }
+                var now = _clock.GetUtcNow();
+                var dir = store.OutputDirectory(job.Id);
+                var stamp = now.UtcDateTime.ToString("yyyyMMdd'T'HHmmssfff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+                var name = $"{ApprovalGate.RevokedPlanPrefix}{stamp}.json";
+                for (var n = 2; File.Exists(Path.Combine(dir, name)) || job.Artifacts.Any(a => a.Name == name); n++)
+                    name = $"{ApprovalGate.RevokedPlanPrefix}{stamp}-{n}.json";
+                var target = Path.Combine(dir, name);
+                File.Move(plan.Path, target, overwrite: false);
+                movedFrom = plan.Path;
+                movedTo = target;
+                var info = new FileInfo(target);
+                var record = new Artifact(name, "application/json", info.Length, Orchestrator.Sha256Of(target, info.Length));
+                var hash = job.Approval.ContentHash;
+                var detail = $"收回了對內容摘要 {(hash.Length > 12 ? hash[..12] : hash)} 的核准；原來的發布計畫改存成 {name}。";
+                return JobRules.Revoke(job, now, [.. job.Artifacts.Where(a => a.Name != ApprovalGate.PlanName), record], detail);
+            });
+        }
+        catch
+        {
+            // The job file could not be written after the plan was renamed: put the plan back so nothing is half done.
+            if (movedFrom is not null && movedTo is not null && File.Exists(movedTo) && !File.Exists(movedFrom))
+                File.Move(movedTo, movedFrom);
+            throw;
+        }
+        if (updated is null) return (RevokeOutcome.NotFound, null);
+        if (outcome == RevokeOutcome.Revoked) await sink.JobChangedAsync(updated, ct);
         return (outcome, updated);
     }
 

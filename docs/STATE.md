@@ -182,7 +182,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 ### 待決／可清理（刪任何東西都要先列清單，經負責人交 CEO 轉董事長同意）
 - `src/VBear.Agents/FakePassThroughRunner.cs`：P3-c 起不再接進正式流程，保留當測試替身（相關測試照舊，不改名、不刪）。是否刪除，P3-d 收尾時由負責人一併提出，同意前不動。（負責人 2026-12-12 13:42 決定）
 
-## Phase 4：進行中（P4-a 已本機 commit；P4-b 進行中；P4-c／d 未開始）
+## Phase 4：進行中（P4-a 已本機 commit `3158edf`；P4-b 已實作、只 stage、待審查員；P4-c／d 未開始）
 
 ### P4-a 實作結果（2026-12-12；審查員第 2 輪 PASS，本機 commit；基底 fcf3b2b）
 - 多工作並行：`Orchestrator` 每隻熊一條處理線（Channel＋worker），不同熊同時做不同工作、同熊排隊、同一份工作仍依 HandoffGraph 一步一步走；並行上限 `Studio:Jobs:MaxParallel`（預設 4，夾在 1–64）。`HandoffChoreographer` 改成以 jobId 記路程並加出發閘門，兩份交接同時進行互不覆蓋。
@@ -193,6 +193,15 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 第 1 輪審查（REVISE，3 必修）已修：(1) `RunAsync` 改為先做完 `RecoverAsync` 再啟動各熊處理線，啟動期間交入的工作不再被誤判成閃退而 Failed，且已在線上排隊的工作不會被重複入列（`Enqueue` 回 false）、復原也不會殺掉自己正在跑的工作；(2) 開工前（在花費預留之前）先等熊結束交接走動（新增 `IOrchestratorSink.WaitUntilBearCanWorkAsync`＋`HandoffChoreographer.WaitUntilCanWorkAsync`），等超過 60 秒才失敗且不扣款；(3) `StartReturn` 改成在進背景前同步武裝走回程計時器，修掉 `HandoffChoreographerTests` 會讓整個方案測試掛死的競爭。另補：`JobStore.Read` 補 `Log = job.Log ?? []`、ARCHITECTURE 兩處過時句。
 - 已知限制／誠實註記：(1) 花費預留不退還：開跑前就記帳，之後失敗或中止仍算進去；(2) 重跑不重播走位動畫；(3) 送件熊自己還在 Working 時不走位，工作直接到達；(4) 假執行器預估都是 0，真視窗的 Blocked 是用示範／測試用設定 `Studio:Jobs:FakeEstimateNtd:<bearId>` 做出來的（沒有真的花錢）；(5) 真視窗中要讓重跑通過，必須重啟並調高 `Studio:Guard:DailySpendCap`（上限是設定檔，沒有 UI），本次只拍到「再次被擋」；(6) 只有 Blocked 能重跑／解除，Running 不能取消，也沒有批次操作；(7) 兩熊同時工作的截圖是先交一份給圖文熊、再上傳另一份給剪輯熊（目前只有剪輯熊收上傳），上傳用 curl 不是 Finder 拖檔；(8) 工作台切換時「已重跑」這則提示會因元件重新掛載而消失（紀錄仍在）；(9) 阻擋原因在段落與紀錄各出現一次。
 
+### P4-b 實作結果（2026-12-12；只 stage、未 commit，待審查員；基底 3158edf）
+- 核准後、交給客服熊之前可以收回：`POST /api/jobs/{id}/revoke`（body `{confirm:true}`）。`ApprovalService.RevokeAsync` 整段在 `JobStore.Update` 裡（持鎖）檢查狀態、把 `publish-plan.json` 改名成 `publish-plan.revoked-<UTC 時間>.json`（保留、不刪，已登記進檔案清單，名稱重複時加 `-n`）、工作回到 `AwaitingApproval`、清掉 `approval`，`Job.Log` 多一筆 `revoked`（寫明被收回的內容摘要前 12 碼與作廢檔名）；核准時也補記 `approved`。改名後若 `Update` 失敗會把檔案搬回再重丟。
+- 重新核准一定是新的內容摘要：作廢紀錄留在檔案清單裡，`ApprovalGate.ContentHash` 把它算進去，所以收回後即使文案沒改，舊摘要也會 409；改文案後用新摘要核准才會過。
+- 已交給客服熊或已歸檔、或根本沒核准過的工作收回一律 409；外來 Origin 403；沒帶 `confirm:true` 400；找不到 404；計畫檔被動過或不見 409（fail closed）。收回與交付同時送，因為都在 `Update` 鎖內判斷狀態，只會有一方成功（`RevokeApprovalTests` 的競爭測試）。
+- 前端：發布工作台核准後出現「收回核准」→ 行內確認（「確定收回」／「先不要」），收回後狀態標籤是「已收回，尚未重新核准」（橘色）、顯示收回提示與「作廢的核准紀錄」清單（每個作廢檔旁有「已作廢」）；核准按鈕恢復可按、交付按鈕鎖住。沒有新的 SignalR 事件型別，沿用 `JobChanged`。
+- 測試：`dotnet build --no-incremental` 0 警告 0 錯誤；xunit AssetTool 58、Core 183、Data 110、Host 239、Mcp 43（共 633，P4-a 為 614）；`dotnet test VBear.sln` 整個方案連跑 3 次全過、無掛死；`npm test` 93；`npm run build` 成功。
+- 整窗截圖（Photino，自己看過）：`docs/evidence/p4b-1-approved-revoke-button.png`（已核准、出現收回核准）、`p4b-1b-revoke-confirm.png`（行內確認）、`p4b-2-revoked-back-at-lock.png`（已收回，回到核准關卡，顯示作廢紀錄）、`p4b-3-reapproved-new-hash.png`（改文案、存草稿後重新核准）。
+- 已知限制：(1) 只有「已核准、還在發布熊手上」能收回；(2) 作廢紀錄會留在檔案清單，之後交給客服熊時會跟著被繼承成檔案；(3) 因為作廢紀錄在清單裡，收回後內容摘要必然改變；(4) 競爭測試在 REST 層，不是真的雙視窗；(5) 截圖時上傳、交付用 curl，核准／收回／存草稿是在視窗內點的；(6) 工作台內容較長時 Photino 視窗內要捲動才看得到最底下的訊息列；(7) 收回後 `GET /api/jobs/{id}` 的 `contentHash` 只在 AwaitingApproval 有值。
+
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。
 - 從 Phase 3 的已知限制帶過來（寫入者建議，順序與取捨由負責人定）：
@@ -201,5 +210,5 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
   3. Editkin 外部 MCP 接進剪輯熊（只走外部 MCP，不嵌 GPL 原始碼）。
   4. 封面改成影片真實影格（本機 ffmpeg 找不到時仍退回佔位圖）。
   5. HUD 模型配額與 KPI 找到真實來源之前維持「未知」。
-  6. 核准後的收回、重新核准流程。
+  6. ~~核准後的收回、重新核准流程~~（P4-b 已做，只 stage、待審查員）。
   7. `FakePassThroughRunner.cs` 是否刪除：見上方「待決／可清理」，需董事長同意。

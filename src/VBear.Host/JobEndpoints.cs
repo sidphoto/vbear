@@ -54,6 +54,9 @@ public sealed record JobView(
 /// <summary>Body of <c>POST /api/jobs/{id}/deliver</c>.</summary>
 public sealed record DeliverRequest(string? ToBearId);
 
+/// <summary>Body of <c>POST /api/jobs/{id}/revoke</c>. <see cref="Confirm"/> must be true.</summary>
+public sealed record RevokeRequest(bool Confirm);
+
 /// <summary>Body of <c>POST /api/jobs/{id}/approve</c>. <see cref="Confirm"/> must be true; <see cref="ContentHash"/> is the one the job showed.</summary>
 public sealed record ApproveRequest(bool Confirm, string? ContentHash);
 
@@ -233,6 +236,23 @@ public static class JobEndpoints
                 ApproveOutcome.HashMismatch or ApproveOutcome.ContentChanged =>
                     StudioEndpoints.Error(409, "內容和你核准時看到的不一樣，鎖沒有打開。請重新檢視再核准。"),
                 ApproveOutcome.NoDraft => StudioEndpoints.Error(409, "找不到發布草稿，無法核准。"),
+                _ => Results.Ok(JobView.From(job!)),
+            };
+        });
+
+        // Takes an approval back while the job still sits with the publish bear. Needs {"confirm": true}. The job returns to the
+        // approval lock (200, with the new content hash); approving again must send that new hash. 409: not approved, already
+        // handed to the next bear or archived, or the approved plan file is not what was registered.
+        app.MapPost("/api/jobs/{id}/revoke", async (string id, HttpRequest request, RevokeRequest? body, ApprovalService approvals) =>
+        {
+            if (IsForeignOrigin(request)) return StudioEndpoints.Error(403, "只接受本機辦公室畫面的收回。");
+            if (body is not { Confirm: true }) return StudioEndpoints.Error(400, "收回核准需要明確確認：{\"confirm\": true}。");
+            var (outcome, job) = await approvals.RevokeAsync(id, request.HttpContext.RequestAborted);
+            return outcome switch
+            {
+                RevokeOutcome.NotFound => StudioEndpoints.Error(404, $"找不到工作 {id}。"),
+                RevokeOutcome.WrongState => StudioEndpoints.Error(409, "只有已核准、還沒交給客服熊的發布工作可以收回核准。"),
+                RevokeOutcome.FileNotTrusted => StudioEndpoints.Error(409, "已核准的發布計畫檔不見了或和登記的不一樣，為了安全不能收回。"),
                 _ => Results.Ok(JobView.From(job!)),
             };
         });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { JobView } from "../contracts";
-import { approveJob, saveArtifact } from "../studio/api";
-import { isStopped, jobLabel, latestJob } from "../studio/jobs";
+import { approveJob, revokeJob, saveArtifact } from "../studio/api";
+import { canRevoke, isRevoked, isRevokedPlanName, isStopped, jobLabel, latestJob } from "../studio/jobs";
 import { DeliverControl } from "./DeliverControl";
 import { StoppedJob } from "./StoppedJob";
 import { WorkbenchFrame } from "./WorkbenchFrame";
@@ -38,6 +38,7 @@ export function PublishWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, on
   const [form, setForm] = useState<DraftForm>(EMPTY);
   const [note, setNote] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
 
   useEffect(() => {
     if (saved) setForm(formOfDraft(saved, offset));
@@ -47,6 +48,9 @@ export function PublishWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, on
   const dirty = draftDirty(saved, form, offset);
   const problem = dirty ? draftProblem(form, Date.now(), offset) : null;
   const gate = approveGate(job, dirty);
+  const revokable = canRevoke(job);
+  const revoked = isRevoked(job);
+  const records = job?.artifacts.filter((a) => isRevokedPlanName(a.name)) ?? [];
 
   async function save() {
     const body = draftBody(form, offset);
@@ -75,6 +79,20 @@ export function PublishWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, on
     }
   }
 
+  async function revoke() {
+    if (!job || !revokable) return;
+    setBusy(true);
+    const r = await revokeJob(job.id);
+    setBusy(false);
+    setConfirmingRevoke(false);
+    if (r.ok) {
+      if (r.job) acceptJob(r.job);
+      setNote({ tone: "info", text: r.message });
+    } else {
+      setNote({ tone: "error", text: r.message });
+    }
+  }
+
   return (
     <WorkbenchFrame title={`${bearName}的發布工作台`} onClose={onClose}>
       <p className="banner hint sim-banner" data-testid="sim-notice">
@@ -92,6 +110,11 @@ export function PublishWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, on
             <p className="job-empty" data-testid="workbench-waiting">{bearName}正在準備發布草稿。</p>
           ) : saved ? (
             <div className="publish-form" data-testid="publish-form">
+              {revoked && (
+                <p className="banner hint revoked-notice" role="status" data-testid="revoked-notice">
+                  已收回，尚未重新核准。上一次的核准已作廢，這份計畫不會交給客服熊；可以先改草稿，再按「核准發布（模擬）」用新的內容摘要重新核准。
+                </p>
+              )}
               <fieldset disabled={!atLock || busy}>
                 <legend>發布到（模擬）</legend>
                 <div className="platforms">
@@ -121,9 +144,19 @@ export function PublishWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, on
                   儲存草稿
                 </button>
                 <small className={`reason${problem ? " bad" : ""}`} data-testid="publish-state">
-                  {!atLock ? "只有停在核准關卡時才能修改。" : problem ?? (dirty ? "有還沒儲存的修改。" : "已儲存。")}
+                  {!atLock ? (revokable ? "已核准，要修改請先收回核准。" : "只有停在核准關卡時才能修改。") : problem ?? (dirty ? "有還沒儲存的修改。" : "已儲存。")}
                 </small>
               </div>
+              {records.length > 0 && (
+                <div className="revoked-records" data-testid="revoked-records">
+                  <small>作廢的核准紀錄（保留不刪）：</small>
+                  <ul>
+                    {records.map((a) => (
+                      <li key={a.name}><code>{a.name}</code> <span className="job-chip tone-muted">已作廢</span></li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           ) : (
             <p className="job-empty" data-testid="publish-draft-missing">{draft.state === "loading" ? "讀取中…" : "讀不到發布草稿，所以不能核准。"}</p>
@@ -140,6 +173,25 @@ export function PublishWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, on
           </button>
           <small className="reason" data-testid="approve-reason">{gate.reason}</small>
         </span>
+        {revokable && (
+          <span className="action-with-reason">
+            {confirmingRevoke ? (
+              <span className="revoke-confirm" role="alertdialog" aria-label="確認收回核准" data-testid="revoke-confirm">
+                <strong>確定要收回核准嗎？</strong>
+                <small className="reason">收回後這個工作回到核准關卡，要重新核准才能交給客服熊。沒有任何東西被發出去，所以不會撤回什麼。</small>
+                <span className="revoke-buttons">
+                  <button type="button" className="danger" disabled={busy} onClick={() => void revoke()} data-testid="revoke-confirm-yes">確定收回</button>
+                  <button type="button" disabled={busy} onClick={() => setConfirmingRevoke(false)} data-testid="revoke-confirm-no">先不要</button>
+                </span>
+              </span>
+            ) : (
+              <>
+                <button type="button" disabled={busy} onClick={() => setConfirmingRevoke(true)} data-testid="revoke-button">收回核准</button>
+                <small className="reason" data-testid="revoke-reason">還沒交給客服熊之前，可以收回核准、改文案後再核准。</small>
+              </>
+            )}
+          </span>
+        )}
         <DeliverControl job={job} nameOf={nameOf} onDelivered={onDelivered} readyHint="交給客服熊，整理關鍵字規則和私訊腳本（模擬）。" />
       </div>
       {note && <p className={`banner ${note.tone === "error" ? "error" : "hint"}`} role={note.tone === "error" ? "alert" : "status"} data-testid="workbench-note">{note.text}</p>}

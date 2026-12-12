@@ -157,4 +157,54 @@ public class JobRulesTests
 
     [Fact]
     public void Display_name_is_cut_at_80_characters() => Assert.Equal(80, JobRules.DisplayName(new string('x', 200)).Length);
+
+    // ---- P4-b: taking an approval back ----
+
+    private static Job ApprovedPublishJob(JobStatus status = JobStatus.WaitingReview, string owner = "publish-bear", bool approved = true) =>
+        NewJob(status) with
+        {
+            OwnerBearId = owner,
+            Approval = approved ? new ApprovalRecord(T0, "human", "abc123abc123abc123", Simulated: true) : null,
+            Artifacts = [new Artifact("publish-plan.json", "application/json", 10, "ff")],
+        };
+
+    [Fact]
+    public void Revoking_returns_the_job_to_the_lock_with_no_approval_and_one_log_entry()
+    {
+        var record = new Artifact("publish-plan.revoked-x.json", "application/json", 10, "ff");
+        var next = JobRules.Revoke(ApprovedPublishJob(), T1, [record], "收回了");
+        Assert.Equal(JobStatus.AwaitingApproval, next.Status);
+        Assert.Null(next.Approval);
+        Assert.Equal(T1, next.UpdatedAt);
+        Assert.Equal([record], next.Artifacts);
+        var entry = Assert.Single(next.Log);
+        Assert.Equal(("revoked", T1, "收回了"), (entry.Kind, entry.Utc, entry.Detail));
+    }
+
+    [Theory]
+    [InlineData(JobStatus.Queued, "publish-bear", true)]
+    [InlineData(JobStatus.Running, "publish-bear", true)]
+    [InlineData(JobStatus.AwaitingApproval, "publish-bear", true)]   // not approved yet
+    [InlineData(JobStatus.WaitingReview, "publish-bear", false)]     // waiting for review but no approval on it
+    [InlineData(JobStatus.WaitingReview, "support-bear", true)]      // already with the next bear
+    [InlineData(JobStatus.Queued, "support-bear", true)]             // handed on, not yet picked up
+    [InlineData(JobStatus.Delivered, "publish-bear", true)]          // archived
+    [InlineData(JobStatus.Failed, "publish-bear", true)]
+    public void Only_approved_publish_work_that_has_not_been_handed_on_can_be_revoked(JobStatus status, string owner, bool approved)
+    {
+        var job = ApprovedPublishJob(status, owner, approved);
+        Assert.Throws<InvalidJobTransitionException>(() => JobRules.Revoke(job, T1, [], null));
+    }
+
+    [Fact]
+    public void Approving_writes_an_approved_entry_in_the_log_and_the_approval_history_grows_with_each_round()
+    {
+        var held = NewJob(JobStatus.AwaitingApproval) with { OwnerBearId = "publish-bear" };
+        var approval = new ApprovalRecord(T1, "human", "h", Simulated: true);
+        var approved = JobRules.Transition(held, JobStatus.WaitingReview, T1, approval: approval);
+        Assert.Equal(["approved"], approved.Log.Select(l => l.Kind));
+        var revoked = JobRules.Revoke(approved, T1.AddMinutes(1), [], null);
+        var again = JobRules.Transition(revoked, JobStatus.WaitingReview, T1.AddMinutes(2), approval: approval);
+        Assert.Equal(["approved", "revoked", "approved"], again.Log.Select(l => l.Kind));
+    }
 }

@@ -189,6 +189,9 @@ export function approveGate(job: JobView | null, dirty: boolean): { enabled: boo
   if (job.status !== "awaitingApproval") return { enabled: false, reason: "這個工作現在不在核准關卡。" };
   if (!job.contentHash) return { enabled: false, reason: "讀不到內容摘要，不能核准。" };
   if (dirty) return { enabled: false, reason: "有還沒儲存的修改，先按「儲存草稿」再核准。" };
+  const last = [...(job.log ?? [])].reverse().find((e) => e.kind === "approved" || e.kind === "revoked");
+  if (last?.kind === "revoked")
+    return { enabled: true, reason: "已收回，尚未重新核准。可以先改草稿；按下去會用新的內容摘要重新記下「已核准（模擬）」，不會真的發出去。" };
   return { enabled: true, reason: "按下去只會記下「已核准（模擬）」，不會真的發出去。" };
 }
 

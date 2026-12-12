@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { EditkinState, JobView } from "../src/contracts.ts";
-import { applyJob, applyJobsSnapshot, canRecover, deliverTargets, dragHasFiles, editkinButton, isStopped, jobLabel, jobStatusText, latestJob, logLine, previewOf } from "../src/studio/jobs.ts";
-import { approveJob, cancelJob, checkVideoFile, deliverJob, retryJob, feedBear, loadJobs, loadSpend, MAX_VIDEO_BYTES, type FetchLike } from "../src/studio/api.ts";
+import { REVOKED_LABEL, applyJob, applyJobsSnapshot, canRecover, canRevoke, isRevoked, isRevokedPlanName, deliverTargets, dragHasFiles, editkinButton, isStopped, jobLabel, jobStatusText, latestJob, logLine, previewOf } from "../src/studio/jobs.ts";
+import { approveJob, revokeJob, cancelJob, checkVideoFile, deliverJob, retryJob, feedBear, loadJobs, loadSpend, MAX_VIDEO_BYTES, type FetchLike } from "../src/studio/api.ts";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -312,4 +312,57 @@ test("retryJob and cancelJob post to the job, say what the server said on a refu
   const noBody = await retryJob("x", async () => new Response(null, { status: 202 }));
   assert.equal(noBody.ok, true);
   assert.equal(noBody.job, undefined);
+});
+
+// ---- P4-b: taking an approval back ----
+
+const approval = { utc: "2026-12-12T05:00:00Z", approvedBy: "human", simulated: true, label: "已核准（模擬，未實際發布）" };
+const publishJob = (over: Partial<JobView> = {}) => job({ bearId: "publish-bear", stage: "publish", status: "awaitingApproval", contentHash: "abc", ...over });
+
+test("canRevoke is true only for an approved publish job that still waits with the publish bear", () => {
+  assert.equal(canRevoke(publishJob({ status: "waitingReview", approval })), true);
+  assert.equal(canRevoke(publishJob({ status: "waitingReview", approval: null })), false);
+  assert.equal(canRevoke(publishJob()), false, "not approved yet");
+  assert.equal(canRevoke(publishJob({ status: "waitingReview", approval, bearId: "support-bear" })), false, "already with support");
+  assert.equal(canRevoke(publishJob({ status: "delivered", approval, stage: "archived" })), false);
+  assert.equal(canRevoke(null), false);
+});
+
+test("a publish job whose latest approval event is a revoke says 已收回，尚未重新核准; approving again clears it", () => {
+  const log = (...kinds: string[]) => kinds.map((kind, i) => ({ kind, utc: `2026-12-12T05:0${i}:00Z`, detail: null }));
+  assert.equal(isRevoked(publishJob({ log: log("approved", "revoked") })), true);
+  assert.deepEqual(jobLabel(publishJob({ log: log("approved", "revoked") })), { label: REVOKED_LABEL, tone: "attention" });
+  assert.equal(isRevoked(publishJob({ log: log("approved", "revoked", "approved"), status: "waitingReview", approval })), false);
+  assert.equal(isRevoked(publishJob({ log: [] })), false, "never approved is just 等你核准");
+  assert.equal(jobLabel(publishJob()).label, "等你核准");
+  assert.equal(isRevoked(publishJob({ log: log("approved", "revoked"), status: "waitingReview" })), false, "only at the lock");
+  assert.match(logLine(log("revoked")[0]), /收回/);
+  assert.doesNotMatch(logLine(log("approved")[0]), /已發布/);
+});
+
+test("revoked plan records are recognised by name", () => {
+  assert.equal(isRevokedPlanName("publish-plan.revoked-20261212T050000000Z.json"), true);
+  assert.equal(isRevokedPlanName("publish-plan.json"), false);
+});
+
+test("revokeJob posts confirm, returns the job, and reports a refusal in the server's words, never throwing", async () => {
+  let seen: { url: string; init?: RequestInit } | undefined;
+  const r = await revokeJob("job-000000000001", async (url, init) => ((seen = { url, init }), json(200, publishJob())));
+  assert.equal(seen!.url, "/api/jobs/job-000000000001/revoke");
+  assert.equal(seen!.init!.method, "POST");
+  assert.deepEqual(JSON.parse(seen!.init!.body as string), { confirm: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.job!.status, "awaitingApproval");
+  const late = await revokeJob("x", async () => json(409, { error: "只有已核准、還沒交給客服熊的發布工作可以收回核准。" }));
+  assert.equal(late.ok, false);
+  assert.match(late.message, /還沒交給客服熊/);
+  assert.equal((await revokeJob("x", async () => json(403, { error: "只接受本機辦公室畫面的收回。" }))).ok, false);
+  assert.equal((await revokeJob("x", async () => { throw new Error("x"); })).ok, false);
+});
+
+test("applyJob takes the revoked copy over the approved one even when both carry the same updatedAt", () => {
+  const approved = publishJob({ status: "waitingReview", approval, log: [{ kind: "approved", utc: "2026-12-12T05:00:00Z", detail: null }] });
+  const revoked = publishJob({ log: [{ kind: "approved", utc: "2026-12-12T05:00:00Z", detail: null }, { kind: "revoked", utc: "2026-12-12T05:00:00Z", detail: "x" }] });
+  assert.equal(applyJob([approved], revoked)[0].status, "awaitingApproval");
+  assert.equal(applyJob([revoked], approved)[0].status, "awaitingApproval", "a late copy of the approved state cannot undo the revoke");
 });

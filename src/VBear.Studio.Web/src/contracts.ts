@@ -168,9 +168,12 @@ export interface JobView {
   log: JobLogEntry[];
 }
 
-/** `blocked` (the spend stop or approval lock said no), `retried` (重跑) or `cancelled` (解除). `detail` is the server's sentence. */
+/**
+ * `blocked` (the spend stop or approval lock said no), `retried` (重跑), `cancelled` (解除), `approved` (the lock was opened,
+ * simulated) or `revoked` (收回核准). `detail` is the server's sentence.
+ */
 export interface JobLogEntry {
-  kind: "blocked" | "retried" | "cancelled" | string;
+  kind: "blocked" | "retried" | "cancelled" | "approved" | "revoked" | string;
   utc: string;
   detail: string | null;
 }
