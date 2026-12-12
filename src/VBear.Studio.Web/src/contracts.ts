@@ -56,6 +56,12 @@ export interface BearSummary {
 
 // ---- SignalR (hub /hubs/studio, server -> client) ----
 
+/** Client -> server hub calls. */
+export const HubMethods = {
+  /** `ReportVisibility(visible: boolean)`: whether this page is on screen. The server idles its timers when none is. */
+  reportVisibility: "ReportVisibility",
+} as const;
+
 export const HubEvents = {
   heartbeat: "Heartbeat",
   layoutChanged: "LayoutChanged",
@@ -90,6 +96,27 @@ export interface MoveObjectRequest {
   gridX: number;
   gridY: number;
 }
+
+/** One cell of GET /api/studio/hud. `value` is null when nothing can say; then show 「未知」. */
+export interface HudMetric {
+  id: string;
+  label: string;
+  value: string | null;
+  source: string | null;
+  asOf: string | null;
+}
+
+export interface HudSnapshot {
+  metrics: HudMetric[];
+}
+
+/** Valid `behavior` values for POST /api/studio/custom-objects ("none" makes a decoration). */
+export const UPLOAD_BEHAVIORS: { value: AnchorBehavior; label: string }[] = [
+  { value: "coffee", label: "咖啡機（小熊會來喝咖啡）" },
+  { value: "charge", label: "充電座（小熊會來充電）" },
+  { value: "lounge", label: "休息區（小熊會來坐坐）" },
+  { value: "none", label: "只是裝飾（不互動）" },
+];
 
 /** Every failed /api/studio and /api/dev call: a zh-TW message plus optional details. */
 export interface ApiError {

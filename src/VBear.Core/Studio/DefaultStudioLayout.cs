@@ -20,41 +20,10 @@ public static class DefaultStudioLayout
             new("plant-1", "盆栽", ObjectKind.Decoration, AnchorBehavior.None, "plant", 21, 9, 2, 2, 1, null),
         ];
 
-        // A corridor along row 7 with one node in front of each desk and one in front of each anchor.
-        var hall = new[] { ("hall-1", 3), ("hall-2", 9), ("hall-3", 15), ("hall-4", 21) };
-        var edges = new List<(string, string)>();
-        List<Waypoint> Build()
-        {
-            var nodes = new Dictionary<string, (int X, int Y)>();
-            foreach (var (id, x) in hall) nodes[id] = (x, 7);
-            nodes["desk-editor-bear"] = (3, 5);
-            nodes["desk-design-bear"] = (9, 5);
-            nodes["desk-publish-bear"] = (15, 5);
-            nodes["desk-support-bear"] = (21, 5);
-            nodes["anchor-coffee-1"] = (2, 8);
-            nodes["anchor-charger-1"] = (6, 8);
-            nodes["anchor-sofa-1"] = (12, 8);
-            nodes["anchor-plant-1"] = (22, 8);
-
-            for (var i = 0; i < hall.Length - 1; i++) edges.Add((hall[i].Item1, hall[i + 1].Item1));
-            edges.Add(("hall-1", "desk-editor-bear"));
-            edges.Add(("hall-2", "desk-design-bear"));
-            edges.Add(("hall-3", "desk-publish-bear"));
-            edges.Add(("hall-4", "desk-support-bear"));
-            edges.Add(("hall-1", "anchor-coffee-1"));
-            edges.Add(("hall-1", "anchor-charger-1"));
-            edges.Add(("hall-2", "anchor-sofa-1"));
-            edges.Add(("hall-4", "anchor-plant-1"));
-
-            return [.. nodes.Select(n => new Waypoint(
-                n.Key, n.Value.X, n.Value.Y,
-                [.. edges.Where(e => e.Item1 == n.Key).Select(e => e.Item2)
-                    .Concat(edges.Where(e => e.Item2 == n.Key).Select(e => e.Item1))
-                    .Distinct().OrderBy(s => s, StringComparer.Ordinal)]))];
-        }
-
+        // The walking graph is derived from where the objects are (see WaypointGraphBuilder).
         return new StudioLayout(
             StudioLayout.CurrentSchemaVersion, StudioLayout.DefaultColumns, StudioLayout.DefaultRows,
-            Revision: 1, objects, Build());
+            Revision: 1, objects,
+            WaypointGraphBuilder.Build(objects, StudioLayout.DefaultColumns, StudioLayout.DefaultRows));
     }
 }

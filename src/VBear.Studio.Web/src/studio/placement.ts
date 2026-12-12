@@ -1,5 +1,6 @@
 // Pure placement and grid math. Type-only imports so Node's test runner can load it as-is.
 import type { BearState, StudioLayout, StudioObject } from "./../contracts";
+import { bearTopLeft, routePoints, walkAlong } from "./walk.ts";
 
 /** A bear is drawn this many cells wide and tall. */
 export const BEAR_CELLS = 3;
@@ -9,6 +10,9 @@ export interface Placement {
   x: number;
   y: number;
   sitting: boolean;
+  /** Set while the bear is walking along a route; "left" mirrors the picture. */
+  facing?: "left" | "right";
+  walking?: boolean;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -19,19 +23,40 @@ export function deskOf(layout: StudioLayout, bearId: string): StudioObject | und
   return layout.objects.find((o) => o.kind === "workstation" && o.assignedBotId === bearId);
 }
 
+const deskNode = (id: string) => `desk-${id}`;
+const anchorNode = (id: string) => `anchor-${id}`;
+
 /**
- * Where a bear is drawn. Working and waiting bears sit at their desk; idle and walking bears stand in front of it;
- * a bear resting at an anchor stands at that anchor. Walking itself is animated in P1-d, so here a walking bear
- * is shown at its desk with a speech bubble saying where it is going. Returns null if the bear has no desk.
+ * Where a bear is drawn. Working and waiting bears sit at their desk. An idle bear stands on its desk waypoint and a
+ * bear resting at an anchor stands on that anchor's waypoint (the old per-object formulas are the fallback when the
+ * layout has no such waypoint). A walking bear is somewhere along its route: `nowMs` and `sinceMs` (epoch ms, when the
+ * state began) say how far. Without a usable route it stays at its desk and the bubble says where it is going.
+ * Returns null if the bear has no desk.
  */
 export function placeBear(
   layout: StudioLayout,
-  bear: { id: string; state: BearState; anchorId: string | null },
+  bear: { id: string; state: BearState; anchorId: string | null; path?: string[] | null },
+  clock?: { nowMs: number; sinceMs: number },
 ): Placement | null {
   const desk = deskOf(layout, bear.id);
   if (!desk) return null;
   const maxX = layout.columns - BEAR_CELLS;
   const maxY = layout.rows - BEAR_CELLS;
+  const standAt = (id: string) => {
+    const w = layout.waypoints.find((n) => n.id === id);
+    if (!w) return null;
+    const p = bearTopLeft({ x: w.gridX, y: w.gridY });
+    return { x: clamp(p.x, 0, maxX), y: clamp(p.y, 0, maxY) };
+  };
+
+  if ((bear.state === "walkingToAnchor" || bear.state === "walkingHandoff") && clock) {
+    const route = routePoints(bear.path, layout.waypoints);
+    if (route) {
+      const pose = walkAlong(route, clock.nowMs - clock.sinceMs);
+      const p = bearTopLeft(pose);
+      return { x: clamp(p.x, 0, maxX), y: clamp(p.y, 0, maxY), sitting: false, facing: pose.facing, walking: !pose.done };
+    }
+  }
 
   if (isSitting(bear.state)) {
     return {
@@ -41,6 +66,8 @@ export function placeBear(
     };
   }
   if (bear.state === "atAnchor" && bear.anchorId) {
+    const node = standAt(anchorNode(bear.anchorId));
+    if (node) return { ...node, sitting: false };
     const anchor = layout.objects.find((o) => o.id === bear.anchorId);
     if (anchor) {
       return {
@@ -50,11 +77,37 @@ export function placeBear(
       };
     }
   }
+  const home = standAt(deskNode(bear.id));
+  if (home) return { ...home, sitting: false };
   return {
     x: clamp(desk.gridX + (desk.widthCells - BEAR_CELLS) / 2, 0, maxX),
     y: clamp(desk.gridY + desk.heightCells, 0, maxY),
     sitting: false,
   };
+}
+
+const isBlocking = (o: { kind: StudioObject["kind"] }) => o.kind === "workstation" || o.kind === "interactiveAnchor";
+
+/**
+ * The workstation or anchor an object would land on if put at (gridX, gridY), or undefined. Mirrors the server rule
+ * (StudioLayoutPlacement): only workstations and interactive anchors block each other; decorations never do.
+ */
+export function blockedBy(
+  layout: StudioLayout,
+  moving: StudioObject,
+  gridX: number,
+  gridY: number,
+): StudioObject | undefined {
+  if (!isBlocking(moving)) return undefined;
+  return layout.objects.find(
+    (o) =>
+      o.id !== moving.id &&
+      isBlocking(o) &&
+      gridX < o.gridX + o.widthCells &&
+      o.gridX < gridX + moving.widthCells &&
+      gridY < o.gridY + o.heightCells &&
+      o.gridY < gridY + moving.heightCells,
+  );
 }
 
 export type BubbleTone = "attention" | "info" | "calm" | "ok";

@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { assetUrl, type StudioLayout, type StudioObject } from "./../contracts";
 import { moveObject } from "./api";
-import { BEAR_CELLS, bubbleFor, dragTarget, fitsInGrid, placeBear } from "./placement";
+import { BEAR_CELLS, blockedBy, bubbleFor, dragTarget, fitsInGrid, placeBear } from "./placement";
 import type { BearView } from "./state";
 
 const BEAR_STATE_LABEL: Record<BearView["state"], string> = {
@@ -35,6 +35,24 @@ interface Drag {
 
 const pct = (n: number, of: number) => `${(n / of) * 100}%`;
 
+const isWalking = (b: BearView) => (b.state === "walkingToAnchor" || b.state === "walkingHandoff") && !!b.path;
+
+/** The current time, refreshed every animation frame while `active` (the browser pauses frames when the page is hidden). */
+function useFrameClock(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    let id = 0;
+    const tick = () => {
+      setNow(Date.now());
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [active]);
+  return now;
+}
+
 /**
  * The office floor: a columns×rows grid drawn with percentages, so it scales with the window and keeps its proportions.
  * In edit mode objects can be dragged onto another cell; the server has the last word and a refusal puts the object back.
@@ -66,7 +84,9 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
   const dragged = drag ? layout.objects.find((o) => o.id === drag.id) : undefined;
   const dropCell =
     drag && dragged ? dragTarget(dragged, drag.dx, drag.dy, drag.cellPx) : null;
-  const dropOk = dropCell && dragged ? fitsInGrid(dropCell.gridX, dropCell.gridY, dragged, layout) : false;
+  const blocker = dropCell && dragged ? blockedBy(layout, dragged, dropCell.gridX, dropCell.gridY) : undefined;
+  const dropOk = dropCell && dragged ? fitsInGrid(dropCell.gridX, dropCell.gridY, dragged, layout) && !blocker : false;
+  const clock = useFrameClock(bears.some(isWalking));
 
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>, obj: StudioObject) {
     if (!editMode || e.button !== 0 || pending[obj.id]) return;
@@ -98,6 +118,11 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
     if (cancelled || (target.gridX === dragged.gridX && target.gridY === dragged.gridY)) return;
     if (!fitsInGrid(target.gridX, target.gridY, dragged, layout)) {
       onError(`「${dragged.name}」放不進辦公室（目標格 ${target.gridX},${target.gridY} 超出 ${layout.columns}×${layout.rows} 格），已退回原位。`);
+      return;
+    }
+    const blocking = blockedBy(layout, dragged, target.gridX, target.gridY);
+    if (blocking) {
+      onError(`「${dragged.name}」不能壓在「${blocking.name}」上（工位和互動點不能重疊），已退回原位。`);
       return;
     }
     const id = dragged.id;
@@ -176,13 +201,14 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
         })}
 
         {bears.map((b) => {
-          const place = placeBear(layout, b);
+          const sinceMs = Date.parse(b.stateSince);
+          const place = placeBear(layout, b, { nowMs: clock, sinceMs: Number.isNaN(sinceMs) ? clock : sinceMs });
           if (!place) return null;
           const bubble = bubbleFor(b, nameOf);
           return (
             <div
               key={b.id}
-              className={`bear state-${b.state}${place.sitting ? " sitting" : " standing"}`}
+              className={`bear state-${b.state}${place.sitting ? " sitting" : " standing"}${place.walking ? " walking" : ""}`}
               style={{
                 left: pct(place.x, layout.columns),
                 top: pct(place.y, layout.rows),
@@ -192,6 +218,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError }: Pro
               data-testid={`bear-${b.id}`}
               data-state={b.state}
               data-pose={place.sitting ? "sitting" : "standing"}
+              data-walking={place.walking ? "true" : undefined}
             >
               {bubble && (
                 <div className={`bubble bubble-${bubble.tone}`} data-testid={`bubble-${b.id}`}>

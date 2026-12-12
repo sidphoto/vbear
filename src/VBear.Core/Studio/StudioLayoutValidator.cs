@@ -73,11 +73,15 @@ public static class StudioLayoutValidator
         var errors = BoundsErrors(layout, target.Id, gridX, gridY, target.WidthCells, target.HeightCells);
         if (errors.Count > 0) return MoveResult.Invalid(errors);
 
-        var moved = layout with
+        if (StudioLayoutPlacement.BlockedBy(layout, target.Id, target.Kind, gridX, gridY, target.WidthCells, target.HeightCells) is { } other)
+            return MoveResult.Invalid([$"放在 ({gridX}, {gridY}) 會壓到「{other.Name}」，工位和互動點不能互相重疊。"]);
+
+        var objects = layout.Objects.Select(o => o.Id == objectId ? o with { GridX = gridX, GridY = gridY } : o).ToList();
+        return MoveResult.Ok(layout with
         {
-            Objects = [.. layout.Objects.Select(o => o.Id == objectId ? o with { GridX = gridX, GridY = gridY } : o)]
-        };
-        return MoveResult.Ok(moved);
+            Objects = objects,
+            Waypoints = WaypointGraphBuilder.Build(objects, layout.Columns, layout.Rows),
+        });
     }
 }
 

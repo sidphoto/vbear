@@ -92,6 +92,22 @@ public sealed class BearRoster
             })];
     }
 
+    /// <summary>
+    /// Moves a bear only if it is still in the state it was in when the caller looked (same state, same start time).
+    /// Returns null when something else changed it in between, or when the move is not allowed.
+    /// </summary>
+    public BearStateChanged? TryTransitionIf(
+        string bearId, BearState expected, DateTimeOffset expectedSince, BearState to,
+        string? anchorId = null, IReadOnlyList<string>? path = null)
+    {
+        lock (_gate)
+        {
+            if (!_machines.TryGetValue(bearId, out var m)) return null;
+            if (m.State != expected || m.Since != expectedSince || !BearStateMachine.CanTransition(m.State, to)) return null;
+            return m.Transition(to, anchorId, path);
+        }
+    }
+
     /// <summary>Throws <see cref="KeyNotFoundException"/> for an unknown bear and <see cref="InvalidBearTransitionException"/> for an illegal move.</summary>
     public BearStateChanged Transition(string bearId, BearState to, string? anchorId = null, IReadOnlyList<string>? path = null)
     {

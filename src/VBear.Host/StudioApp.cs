@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.HostFiltering;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Options;
 using VBear.Core;
 using VBear.Core.Bears;
 using VBear.Data;
@@ -51,6 +52,24 @@ public static class StudioApp
             return StudioAssetCatalog.Load(root ?? Path.Combine(home, "no-assets"), msg => log.LogWarning("{Message}", msg));
         });
         builder.Services.AddSingleton<StudioNotifier>();
+        builder.Services.AddSingleton(sp =>
+            new CustomAssetStore(Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable])));
+        builder.Services.AddSingleton<ClientVisibility>();
+        builder.Services.AddSingleton<HudProvider>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var o = sp.GetRequiredService<IOptions<StudioOptions>>().Value;
+            return new BearBehaviorEngine(sp.GetRequiredService<BearRoster>(), sp.GetRequiredService<TimeProvider>(),
+                new BehaviorOptions
+                {
+                    IdleBeforeWander = TimeSpan.FromSeconds(Math.Max(0, o.IdleWanderSeconds)),
+                    AnchorDwell = TimeSpan.FromSeconds(Math.Max(0, o.AnchorDwellSeconds)),
+                });
+        });
+        builder.Services.AddHostedService<BearBehaviorService>();
+        // Uploads are limited to 10 MB of picture; leave room for the multipart framing around it.
+        builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o =>
+            o.MultipartBodyLengthLimit = StudioEndpoints.MaxUploadRequestBytes);
 
         // One JSON shape everywhere: camelCase, enums as camelCase strings.
         var enums = new JsonStringEnumConverter(JsonNamingPolicy.CamelCase);

@@ -7,6 +7,19 @@ namespace VBear.Host;
 public sealed class StudioOptions
 {
     public int HeartbeatIntervalMs { get; set; } = 1000;
+
+    /// <summary>False turns the idle wandering off (used by tests that must see bears stay put).</summary>
+    public bool WanderEnabled { get; set; } = true;
+
+    /// <summary>A bear idle this long walks to an anchor. Seconds; fractions allowed so demos and tests can be quick.</summary>
+    public double IdleWanderSeconds { get; set; } = 30;
+
+    /// <summary>How long a bear rests at an anchor before walking back.</summary>
+    public double AnchorDwellSeconds { get; set; } = 20;
+
+    /// <summary>Behaviour tick while some window is visible / while none is.</summary>
+    public int VisibleTickMs { get; set; } = 1000;
+    public int HiddenTickMs { get; set; } = 10000;
 }
 
 /// <summary>Pushes a Heartbeat to every connected Studio client once per interval.</summary>

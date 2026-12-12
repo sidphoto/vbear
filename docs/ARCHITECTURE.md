@@ -41,6 +41,8 @@ User data lives in `$VBEAR2_HOME` (default `~/.vbear2`, never the v1 `~/.vbear`)
 | --- | --- |
 | `GET /api/studio/layout` | `StudioLayout` |
 | `PUT /api/studio/objects/{id}/position` body `{gridX, gridY}` | 200 with the new `StudioLayout` (revision + 1, saved, `LayoutChanged` pushed). 400 `ApiError` (zh-TW) for a bad body or a position outside the grid; 404 for an unknown object |
+| `POST /api/studio/custom-objects` multipart `file`, `name?`, `behavior` (`coffee`/`charge`/`lounge`/`none`), `widthCells`, `heightCells` (1–8) | 201 with the new `StudioLayout` (revision + 1, saved, `LayoutChanged` pushed). Only PNG or WebP, at most 10 MB, 1–4096 px: the extension must be `.png`/`.webp` **and** the bytes must be that format (magic bytes, IHDR/IEND or RIFF/WEBP chunks); SVG and anything else is 400 (zh-TW). 403 when `Origin` is not loopback; 413 over the limit; 415 not multipart; 409 when the layout refuses (the stored file is discarded). The file is kept as `$VBEAR2_HOME/assets/custom/custom-<12 hex>.png|webp` |
+| `GET /api/studio/hud` | `HudSnapshot { metrics: [{id,label,value,source,asOf}] }` for 今日花費, 模型配額, KPI. A value is shown only when it also has a `source`; there is no source wired yet, so all three are 「未知」 |
 | `GET /api/studio/bears` | `BearSummary[]` (id, name, vColor, sittingAssetId, standingAssetId, state, stateSince) |
 | `GET /api/studio/assets/{assetId}` | The picture for a manifest-registered asset id, 404 otherwise. Id must match `[A-Za-z0-9_-]{1,64}`; files must stay inside `assets/studio` (symlinks resolved); PNG magic bytes are checked; `nosniff` and a restrictive CSP are sent; `Cache-Control: no-cache` |
 | `POST /api/dev/bears/{id}/state` body `{state, anchorId?, path?}` | **Development only** (not mapped, so 404, in any other environment). 200 with the `BearStateChanged`; 400 unknown state; 404 unknown bear; 409 illegal transition (message lists the legal next states) |
@@ -71,13 +73,23 @@ States: `idle`, `working`, `waitingReview`, `walkingHandoff`, `walkingToAnchor`,
 
 ### SignalR events
 
-Hub `/hubs/studio`, server to client only (there are no client-to-server methods yet). C# records live in `src/VBear.Core`; the TypeScript mirror is `src/VBear.Studio.Web/src/contracts.ts`. Field names must match.
+Hub `/hubs/studio`. Server to client events below; the only client-to-server method is `ReportVisibility(bool)` (is this page on screen; see Idle behaviour). C# records live in `src/VBear.Core`; the TypeScript mirror is `src/VBear.Studio.Web/src/contracts.ts`. Field names must match.
 
 | Event | Payload (C# record) | When |
 | --- | --- | --- |
 | `Heartbeat` | `Heartbeat { sequence, utcTime }` | every `Studio:HeartbeatIntervalMs` (1 s) |
 | `LayoutChanged` | `LayoutChanged { revision, layout }` (whole `StudioLayout`) | after a saved layout change. Ignore an event whose `revision` is not newer than yours |
 | `BearStateChanged` | `BearStateChanged { bearId, state, fromState, anchorId, path, utcTime }` | a bear changed state; also sent to one client right after it connects, once per bear, with `fromState: null` (this is how every client learns the boot state, all `idle`). `anchorId` and `path` (waypoint ids) are set only for walking states and `atAnchor` |
+
+### Waypoints, idle behaviour, custom objects, HUD (P1-d)
+
+- **Waypoint graph** (`VBear.Core/Studio/WaypointGraphBuilder`, `WaypointGraph`): a waypoint is the cell under a bear's feet. The graph is derived from the objects, not hand-edited: one `desk-<bearId>` node in front of each desk, one `anchor-<objectId>` node in front of each interactive anchor, and `hall-<x>` nodes along one corridor row; desk and anchor nodes join the corridor. It is rebuilt on every move or add, and on load (older files get a fresh graph). Shortest path is **Dijkstra** on this graph (no grid A*), ties broken by node id so a path is deterministic.
+- **Idle behaviour** (`BearBehaviorEngine` in Core, `BearBehaviorService` in Host): a bear that has been `idle` for more than `Studio:IdleWanderSeconds` (30 s, measured with `TimeProvider`) picks the interactive anchor it visited least recently (then nearest, then id), never one another bear holds, and the server pushes `BearStateChanged` `walkingToAnchor` with `anchorId` and `path`, then `atAnchor` after the walk time, then (after `Studio:AnchorDwellSeconds`, 20 s) a walk back to the desk and `idle`. Walk time is path length / 3 cells per second (`BehaviorOptions.WalkCellsPerSecond`; `walk.ts` `WALK_CELLS_PER_SECOND` must equal it). A plan is dropped if anything else changed the bear's state. No anchor: try again after the same wait. `Studio:WanderEnabled=false` turns it off.
+- **Front end motion**: `studio/walk.ts` turns `path` plus the time since `stateSince` into a position, so every window computes the same spot; `OfficeCanvas` runs an animation frame only while a bear is walking (the browser pauses frames for a hidden page). A client that connects mid-walk gets no path (snapshots carry none) and shows the bear at its desk with the bubble; the next event corrects it. The bear picture is never mirrored (the shirt number is in the picture and would read backwards).
+- **Visibility**: `StudioProvider` calls `ReportVisibility` after connecting, after a reconnect and on `visibilitychange`. `ClientVisibility` keeps it per connection; with no visible client the behaviour loop ticks every `Studio:HiddenTickMs` (10 s) instead of `Studio:VisibleTickMs` (1 s). A newly visible client wakes the loop at once.
+- **Custom objects** (`VBear.Data/Studio/CustomImage`, `CustomAssetStore`, `StudioLayoutService.AddCustomObject`): ids are server-made (`custom-<12 hex>` asset, `obj-<12 hex>` object), the name only labels the object, files are re-verified on every read and symlinks refused, at most 50 custom objects. Behaviour `none` becomes a decoration; any other behaviour becomes an `interactiveAnchor` with that `AnchorBehavior`. It is put on the first free spot below the corridor row and can then be dragged like any object. `GET /api/studio/assets/{id}` serves `custom-*` ids from this store with the same headers as built-in assets.
+- **Overlap rule (decision)**: workstations and interactive anchors are *blocking* and cannot overlap each other (move and add are refused with a zh-TW 400; the front end shows the red ghost and reverts). Decorations and HUD widgets overlap freely. Reasons: a bear's stand point is the cell in front of its desk or anchor, so two overlapping blocking objects would make that point ambiguous or hidden under the other object; decorations carry no stand point, and forbidding them would only make a crowded office harder to arrange. Layout files that already contain overlaps still load (validation does not check overlap), so nothing a user saved is lost.
+- **HUD** (`Host/Hud.cs`): `IHudMetricSource` is the extension point; with none registered every cell is 「未知」/「尚無資料來源」. The front end also shows 「未知」 when the request fails and polls every 30 s.
 
 ### Front end (P1-c)
 
@@ -86,8 +98,10 @@ Hub `/hubs/studio`, server to client only (there are no client-to-server methods
 | File | Role |
 | --- | --- |
 | `studio/state.ts` | reducers for bear state and layout: `applyBearEvent`, `applyBearsSnapshot`, `newerLayout`, handoff ack ("收到！" for 3 s after the sender leaves `walkingHandoff`) |
-| `studio/placement.ts` | where a bear stands for each state, bubble text, drag target cell, grid bounds |
-| `studio/api.ts` | `moveObject` (`PUT /api/studio/objects/{id}/position`, never throws, zh-TW error and revert) and `loadStudio` |
+| `studio/placement.ts` | where a bear stands for each state (waypoint based, walking along `path`), bubble text, drag target cell, grid bounds, `blockedBy` (mirror of the server overlap rule) |
+| `studio/walk.ts` | route points and walking position by elapsed time at 3 cells/s |
+| `studio/Hud.tsx`, `studio/UploadPanel.tsx` | top HUD (3 cells) and the edit-mode upload form |
+| `studio/api.ts` | `moveObject` (`PUT /api/studio/objects/{id}/position`, never throws, zh-TW error and revert), `loadStudio`, `uploadCustomObject` / `checkUploadFile` and `loadHud` / `hudCellText` |
 | `studio/OfficeCanvas.tsx` | the 24x14 floor: percentage-positioned elements inside a container-query box, so it scales with the window; pointer-event drag in edit mode |
 
 Race rule: a `BearStateChanged` event applies when its `utcTime` is not older than the current state; the REST snapshot (loaded after connect and after every reconnect) only replaces a bear's state when it is strictly newer, so a snapshot that arrives late never overwrites a newer pushed event. A layout replaces the current one only when its `revision` is newer. All object and bear images come from `/api/studio/assets/{assetId}`. For `walkingHandoff` the front end reads `anchorId` as the receiving bear id (display only; the server does not enforce it; walking itself is P1-d).

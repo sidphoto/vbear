@@ -24,7 +24,8 @@ public sealed class StudioFixture : IDisposable
     public string Home { get; }
     public string AssetsRoot { get; }
 
-    public StudioFixture(string environment = "Development", string? home = null, string? assetsRoot = null)
+    public StudioFixture(string environment = "Development", string? home = null, string? assetsRoot = null,
+        IDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null)
     {
         Home = home ?? NewTemp("home");
         AssetsRoot = assetsRoot ?? CopyAssets();
@@ -36,13 +37,16 @@ public sealed class StudioFixture : IDisposable
                 ["VBEAR2_HOME"] = Home,
                 ["Studio:AssetsRoot"] = AssetsRoot,
                 ["Studio:HeartbeatIntervalMs"] = "60000",
-            }));
+                ["Studio:WanderEnabled"] = "false",      // tests that need the wandering switch it on themselves
+            }.Concat(settings ?? new Dictionary<string, string?>()).GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.Last().Value)));
+            if (services is not null) b.ConfigureServices(services);
         });
         Client = _factory.CreateClient();
     }
 
     public HttpClient Client { get; }
     public TestServer Server => _factory.Server;
+    public IServiceProvider Services => _factory.Services;
 
     public HubConnection Connect()
     {

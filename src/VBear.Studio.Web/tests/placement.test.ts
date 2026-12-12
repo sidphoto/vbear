@@ -82,3 +82,51 @@ test("fitsInGrid checks all four edges", () => {
   assert.equal(fitsInGrid(20, 12, o, g), false);
   assert.equal(fitsInGrid(-1, 0, o, g), false);
 });
+
+// ---- P1-d: waypoint stands, walking, overlap rule ----
+import { blockedBy } from "../src/studio/placement.ts";
+
+const withNodes: StudioLayout = {
+  ...layout,
+  waypoints: [
+    { id: "desk-editor-bear", gridX: 4, gridY: 8 },
+    { id: "anchor-coffee-1", gridX: 2, gridY: 12 },
+    { id: "hall-3", gridX: 3, gridY: 8 },
+  ] as StudioLayout["waypoints"],
+};
+
+test("an idle bear and a resting bear stand on their waypoints (feet cell → top-left one left, two up)", () => {
+  const idle = placeBear(withNodes, { id: "editor-bear", state: "idle", anchorId: null })!;
+  assert.deepEqual([idle.x, idle.y, idle.sitting], [3, 6, false]);
+  const rest = placeBear(withNodes, { id: "editor-bear", state: "atAnchor", anchorId: "coffee-1" })!;
+  assert.deepEqual([rest.x, rest.y], [1, 10]);
+});
+
+test("a walking bear is on its path by elapsed time, faces its way, and is marked walking", () => {
+  const bear = { id: "editor-bear", state: "walkingToAnchor" as const, anchorId: "coffee-1", path: ["desk-editor-bear", "anchor-coffee-1"] };
+  const start = placeBear(withNodes, bear, { nowMs: 1000, sinceMs: 1000 })!;
+  assert.deepEqual([start.x, start.y, start.walking], [3, 6, true]);
+  const later = placeBear(withNodes, bear, { nowMs: 2000, sinceMs: 1000 })!;
+  assert.equal(later.walking, true);
+  assert.equal(later.facing, "left");
+  assert.ok(later.x < 3 && later.y > 6);
+  const arrived = placeBear(withNodes, bear, { nowMs: 60000, sinceMs: 1000 })!;
+  assert.deepEqual([arrived.x, arrived.y, arrived.walking], [1, 10, false]);
+});
+
+test("a walking bear with no usable path stays at its desk instead of jumping around", () => {
+  const p = placeBear(withNodes, { id: "editor-bear", state: "walkingToAnchor", anchorId: "coffee-1", path: null }, { nowMs: 5000, sinceMs: 0 })!;
+  assert.equal(p.walking, undefined);
+  assert.deepEqual([p.x, p.y], [3, 6]);
+});
+
+test("blockedBy: workstations and anchors cannot overlap each other, decorations may overlap anything", () => {
+  const sofa = obj({ id: "sofa", kind: "decoration", gridX: 8, gridY: 8 });
+  const lay: StudioLayout = { ...layout, objects: [...layout.objects, sofa] };
+  const coffee = lay.objects.find((o) => o.id === "coffee-1")!;
+  assert.equal(blockedBy(lay, coffee, 2, 2)?.id, "ws-editor-bear");
+  assert.equal(blockedBy(lay, coffee, 1, 9), undefined, "its own spot is fine");
+  assert.equal(blockedBy(lay, coffee, 10, 10), undefined);
+  assert.equal(blockedBy(lay, sofa, 2, 2), undefined, "a decoration never blocks");
+  assert.equal(blockedBy(lay, coffee, 8, 8), undefined, "a decoration is not an obstacle");
+});

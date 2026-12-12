@@ -55,7 +55,16 @@
 - 測試：`npm test`（Node 內建）、`dotnet test`、`npm run build`，結果見交件回報。
 - 整窗截圖（docs/evidence/）：p1c-normal.png、p1c-states.png（工作中／等待審核／交接中／前往休息點）、p1c-ack.png（收到！）、p1c-edit.png、p1c-restart-after.png（重開 App 後咖啡機仍在拖曳後位置、第 5 版）。拖曳前後：p1c-drag-before.png、p1c-drag-after.png。
 - 誠實註記：Photino 視窗收不到背景合成的拖曳座標（工具限制，未使用前景模式搶游標），所以拖曳是在瀏覽器以派發 PointerEvent 驗證（p1c-drag-*.png、p1c-browser-drag-*.png 為頁面截圖，非整窗）；重開 App 的位置保留則是在真實視窗驗證。
-- 已知：伺服器仍不檢查物件重疊（只檢查邊界），拖到沙發上會被接受；是否要擋留給後續單。
+- 已知：P1-c 時伺服器不檢查物件重疊；P1-d 已決定並實作最小限制（見下）。
+
+### P1-d 實作結果（2026-12-12，審查員第 1 輪 PASS）
+- 自訂物件：`POST /api/studio/custom-objects`（PNG／WebP，檔頭與副檔名都要對，≤10 MB、1–4096 px、SVG 一律拒絕，Origin 必須是本機），存到 `$VBEAR2_HOME/assets/custom/`，登錄成 StudioObject（行為不是 none 就是互動錨點）；重開 App 仍在（真視窗驗證）。編輯模式有上傳表單。
+- Waypoint 由物件自動產生（工位前、錨點前、走廊），Dijkstra 最短路徑；`BearBehaviorEngine`：閒置超過 30 秒（`TimeProvider`，可測）挑最久沒去過的空錨點→`walkingToAnchor`（含 path）→`atAnchor`→走回座位→`idle`；前端依 path 與時間在 CSS 上走動；視窗看不到時前端回報 `ReportVisibility(false)`，後端把輪詢從 1 秒降到 10 秒。
+- 頂部 HUD：今日花費、模型配額、KPI 三格；目前沒有任何資料來源，三格都顯示「未知／尚無資料來源」，不編數字。
+- **重疊決定（P1-c 審查建議 b）**：工位與互動錨點不能互相重疊（移動與新增都會被拒絕，前端紅色虛框＋退回原位）；裝飾與 HUD 元件可自由重疊；已存的舊佈局仍可載入。理由：小熊站位點在工位／錨點正前方，兩個阻擋物重疊會讓站位點含糊或被蓋住；裝飾沒有站位點，限制它只會讓排版更難。已寫入 docs/ARCHITECTURE.md。
+- 審查建議 (a)：編輯模式 `.object-tag` 移到物件左上角，不再壓住佔位圖底部的字（p1d-edit-browser.png）。
+- 整窗截圖（docs/evidence/，Photino 視窗，暫存 VBEAR2_HOME）：p1d-normal.png（HUD 三格未知、自製咖啡機在場）、p1d-walk-1-start.png／p1d-walk-2-midway.png／p1d-walk-3-arrived.png（圖文熊走去「自製咖啡機」三個畫格，重開 App 後拍）。範例圖 p1d-sample-coffee-machine.png（Python 自繪的 256×256 PNG）。編輯模式（含上傳表單、物件標籤）p1d-edit-browser.png 是**瀏覽器整頁**截圖，不是 Photino 視窗：背景自動化被另一條工作占用，沒辦法點視窗內的「編輯佈局」。
+- 誠實註記：(1) 檔案選擇器無法在 Photino 自動化，上傳用 curl（REST）驗證，瀏覽器表單只驗了拒收 SVG 的訊息；(2) REST 的 bears 快照沒有 path，中途連線的視窗會先把小熊畫在座位，下個事件才修正；(3) 閒置站位與坐下公式差 0.5 格；(4) 小熊圖不翻面（衣服號碼是圖的一部分，翻了會變鏡像字），只做上下晃動；(5) 自訂物件圖沒有文字標籤（內建圖的標籤是圖內的字），名稱只在編輯模式標籤顯示。
 
 ### 2026-12-12 董事長指示：架構先做、趕工；程式與美術分兩條線並行
 - 程式線不等小黑熊圖：角色先用佔位圖（B01–B08 同檔名、透明底 PNG），真圖去背後直接替換。
@@ -67,7 +76,8 @@
 | P1-b | 核心契約：角色/狀態機/辦公室物件模型、studio-layout.json 儲存、REST + SignalR 事件、佔位圖與 manifest；P1-a 小修 | 2026-12-12 審查員第 1 輪 PASS |
 | P1-e | 去背工具（build 腳本，RGB 距離 ≤60 邊緣填色、整張圖處理）＋試驗報告 | 2026-12-12 審查員第 1 輪 PASS；B02 綠底可去背，不需為去背重生 |
 | P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 2026-12-12 審查員第 1 輪 PASS |
-| P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 2026-12-12 派工 |
+| P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 2026-12-12 審查員第 1 輪 PASS |
+| P1-f | B01～B08 真圖替換佔位圖（去背、入庫、整窗截圖）；併入 P1-d 審查的四項非必修建議 | 2026-12-12 派工 |
 | P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 待開 |
 | P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 待開 |
 

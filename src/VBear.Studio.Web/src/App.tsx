@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Hud } from "./studio/Hud";
 import { OfficeCanvas, BEAR_STATE_LABEL } from "./studio/OfficeCanvas";
+import { UploadPanel } from "./studio/UploadPanel";
 import { useHeartbeat, type ConnectionStatus } from "./useHeartbeat";
 import { useStudio } from "./useStudio";
 
@@ -45,13 +47,16 @@ export function App() {
         </div>
       </header>
 
+      <Hud />
+
       {error && <p className="banner error" role="alert">{error}</p>}
       {moveError && (
         <p className="banner error" role="alert" data-testid="move-error">
           {moveError}
         </p>
       )}
-      {editMode && !moveError && <p className="banner hint">編輯模式：拖曳物件到新的格子，放開後就會儲存。</p>}
+      {editMode && !moveError && <p className="banner hint">編輯模式：拖曳物件到新的格子，放開後就會儲存。工位和互動點不能互相重疊。</p>}
+      {editMode && <UploadPanel onLayout={acceptLayout} />}
 
       {layout && bears ? (
         <OfficeCanvas layout={layout} bears={bears} editMode={editMode} onLayout={acceptLayout} onError={setMoveError} />

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { HubConnectionBuilder, HubConnectionState } from "@microsoft/signalr";
 import {
   HubEvents,
+  HubMethods,
   type BearStateChanged,
   type Heartbeat,
   type LayoutChanged,
@@ -74,12 +75,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    // Tell the server whether this page is on screen, so it can slow its timers when nobody is looking.
+    const reportVisibility = () => {
+      if (disposed || connection.state !== HubConnectionState.Connected) return;
+      connection.invoke(HubMethods.reportVisibility, !document.hidden).catch(() => {
+        /* a missed report only means the server keeps its normal pace */
+      });
+    };
+    document.addEventListener("visibilitychange", reportVisibility);
+
     connection.onreconnecting(() => {
       if (!disposed) setStatus("reconnecting");
     });
     connection.onreconnected(() => {
       if (disposed) return;
       setStatus("connected");
+      reportVisibility();
       void load();
     });
     connection.onclose(() => {
@@ -91,6 +102,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       .start()
       .then(() => {
         if (!disposed) setStatus("connected");
+        reportVisibility();
       })
       .catch(() => {
         if (!disposed) setStatus("disconnected");
@@ -99,6 +111,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
     return () => {
       disposed = true;
+      document.removeEventListener("visibilitychange", reportVisibility);
       if (connection.state !== HubConnectionState.Disconnected) void connection.stop();
     };
   }, []);

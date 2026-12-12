@@ -50,16 +50,19 @@ h1 { margin: 0; font-size: 1.35rem; }
 .floor-frame.editing .object { cursor: grab; outline: 1px dashed rgba(255, 212, 94, 0.7); outline-offset: -1px; }
 .object.dragging { cursor: grabbing; z-index: 50 !important; opacity: 0.85; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.5)); }
 .object.saving { opacity: 0.6; }
-.object-tag { position: absolute; left: 2px; bottom: 2px; font-size: clamp(8px, 1cqw, 13px); background: rgba(0, 0, 0, 0.6); padding: 1px 5px; border-radius: 4px; }
+.object-tag { position: absolute; left: 2px; top: 2px; z-index: 3; pointer-events: none; font-size: clamp(8px, 1cqw, 13px); background: rgba(0, 0, 0, 0.6); padding: 1px 5px; border-radius: 4px; }
 .drop-ghost { position: absolute; z-index: 2; background: rgba(127, 227, 160, 0.28); border: 2px solid #7fe3a0; border-radius: 6px; pointer-events: none; }
 .drop-ghost.bad { background: rgba(255, 130, 130, 0.28); border-color: #ff8a8a; }
 
 .bear { position: absolute; z-index: 20; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
 .bear-img { width: 100%; height: 82%; object-fit: contain; display: block; transform-origin: 50% 100%; }
 .bear-name { margin-top: -2%; font-size: clamp(8px, 1.1cqw, 14px); font-weight: 700; color: #1b1a22; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.bear.walking .bear-img { animation: walk-bob 0.42s ease-in-out infinite; }
+/* The shirt number is part of the picture, so the bear is never mirrored (it would read backwards); it only bobs. */
+@keyframes walk-bob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-5%) rotate(2deg); } }
 .bear.state-working .bear-img { animation: work-bounce 0.9s ease-in-out infinite; }
 @keyframes work-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4%); } }
-@media (prefers-reduced-motion: reduce) { .bear.state-working .bear-img { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .bear.state-working .bear-img, .bear.walking .bear-img { animation: none; } }
 
 .bubble {
   position: absolute; left: 50%; top: -4%; transform: translate(-50%, -100%);
@@ -79,3 +82,20 @@ h1 { margin: 0; font-size: 1.35rem; }
 .chip.state-working { color: #7fe3a0; }
 .chip.state-waitingReview { color: #ffd45e; }
 .chip.state-walkingHandoff, .chip.state-walkingToAnchor { color: #8ec5ff; }
+
+.hud { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; flex: none; }
+.hud-cell { display: flex; align-items: baseline; gap: 10px; padding: 6px 14px; border-radius: 10px; background: #2a2833; min-width: 0; }
+.hud-label { color: #b9b2a3; font-size: 0.8rem; white-space: nowrap; }
+.hud-value { font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hud-cell.unknown .hud-value { color: #8d877a; font-weight: 500; }
+.hud-note { margin-left: auto; color: #8d877a; font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.upload-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; padding: 6px 12px; border-radius: 10px; background: #2b2a38; font-size: 0.85rem; }
+.upload-panel input, .upload-panel select, .upload-panel button { font: inherit; font-size: 0.82rem; color: inherit; background: #1f1e29; border: 1px solid #5a5668; border-radius: 6px; padding: 3px 8px; }
+.upload-panel input[type="file"] { max-width: 230px; }
+.upload-panel input[type="text"] { width: 130px; }
+.upload-panel label { display: inline-flex; align-items: center; gap: 4px; }
+.upload-panel button { background: #ffd45e; border-color: #ffd45e; color: #2b2410; font-weight: 700; cursor: pointer; }
+.upload-panel button:disabled { opacity: 0.6; cursor: wait; }
+.upload-message.error { color: #ffb4b4; }
+.upload-message.ok { color: #7fe3a0; }
