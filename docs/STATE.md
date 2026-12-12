@@ -21,7 +21,7 @@
 
 - 2026-12-09 審查員第 2 輪 PASS（第 1 輪退回：loopback 綁定、AllowedHosts、STATE 不實，已修）；本機 commit，未 push。內容：VBear.sln 骨架、v1-legacy、v1.0-legacy-final、worktree。細節見 docs/INVENTORY-P0.md、docs/DEPENDENCIES.md、docs/evidence/p0-window.png。
 - 已知事項：`dotnet run` 視窗模式用固定埠 5248（launchSettings）；P1-a 之前被佔用會直接失敗，現已自動改用空埠。
-- 注意：前端沒有 npm test（白名單不含測試框架），驗收用 `npm run build`（tsc 型別檢查 + vite build）。
+- 注意：前端測試用 Node 內建 `node --test`（`npm test`，不加套件），另用 `npm run build`（tsc 型別檢查 + vite build）。
 
 ## 董事長決定（2026-12-09 22:57）
 1. 舊版封存點維持 6845827（v1-legacy、v1.0-legacy-final）。
@@ -36,7 +36,7 @@
 - 已修：埠被佔用時自動改用 127.0.0.1 空埠並印繁中說明；其他綁定失敗印繁中訊息、結束碼 3（loopback 拒絕仍為 2）。見 docs/ARCHITECTURE.md「Exit codes and port fallback」、docs/evidence/p1a-port-fallback.png。
 - 2026-12-09 審查員第 1 輪 PASS（ea30f74、cb35341）；本機 commit，未 push。非阻擋建議（HostStartup 註解位置、HeartbeatService 的 OperationCanceledException 過濾）併入 P1-b。
 
-### P1-b 實作結果（2026-12-12，待審）
+### P1-b 實作結果（2026-12-12，審查員第 1 輪 PASS）
 - Core：`StudioObject`／`StudioLayout`／驗證／預設佈局、`BearDefinition`（B01–B08）、`BearStateMachine` 轉移表與 `BearRoster`；Data：`StudioLayoutStore`（`$VBEAR2_HOME/studio-layout.json`，原子寫入、壞檔改名保留）、`StudioAssetCatalog`（keyed 優先、佔位圖備援）；Host：REST、SignalR `LayoutChanged`／`BearStateChanged`、Development 限定的 dev 狀態端點。
 - 契約見 docs/ARCHITECTURE.md「Studio data and REST」與「SignalR events」；前端型別在 `src/VBear.Studio.Web/src/contracts.ts`。
 - 佔位圖與 `assets/studio/manifest.json` 已入庫；真圖去背後放進 `assets/studio/builtin/keyed/<id>.png` 即自動替換。
@@ -49,6 +49,14 @@
 - 總覽圖：docs/evidence/p1e-overview-checker.png、p1e-overview-magenta.png、p1e-candidates-magenta.png；摘要 docs/evidence/p1e-report.json。
 - B02 結論：可去背（綠底 #0CFA04 用 `@auto`，V 字與毛邊完整），不需為去背重生；是否為統一底色重生由美術線決定。
 
+### P1-c 實作結果（2026-12-12，審查員第 1 輪 PASS）
+- 前端：`StudioProvider` 單一 /hubs/studio 連線（useStudio／useHeartbeat 併入）；`OfficeCanvas` 24×14 網格隨視窗等比縮放；編輯模式拖曳 → PUT，失敗退回原位並顯示繁中錯誤，`LayoutChanged` 同步其他視窗；小黑熊由 `BearStateChanged` 驅動（工作中＝坐下＋微彈跳、閒置＝站立、等待審核＝「! 完成」、交接＝「交給X」、接收方 3 秒「收到！」）。純 CSS，沒有新套件。
+- 合併審查項：(a) dev endpoint 只收狀態名稱，數字字串（"0"、"1"）回 400，已加測試；(b) REST 快照晚到不覆蓋較新的推播狀態，有測試；(c) KeyRunner 輸出夾檢查改 OrdinalIgnoreCase，已加測試。
+- 測試：`npm test`（Node 內建）、`dotnet test`、`npm run build`，結果見交件回報。
+- 整窗截圖（docs/evidence/）：p1c-normal.png、p1c-states.png（工作中／等待審核／交接中／前往休息點）、p1c-ack.png（收到！）、p1c-edit.png、p1c-restart-after.png（重開 App 後咖啡機仍在拖曳後位置、第 5 版）。拖曳前後：p1c-drag-before.png、p1c-drag-after.png。
+- 誠實註記：Photino 視窗收不到背景合成的拖曳座標（工具限制，未使用前景模式搶游標），所以拖曳是在瀏覽器以派發 PointerEvent 驗證（p1c-drag-*.png、p1c-browser-drag-*.png 為頁面截圖，非整窗）；重開 App 的位置保留則是在真實視窗驗證。
+- 已知：伺服器仍不檢查物件重疊（只檢查邊界），拖到沙發上會被接受；是否要擋留給後續單。
+
 ### 2026-12-12 董事長指示：架構先做、趕工；程式與美術分兩條線並行
 - 程式線不等小黑熊圖：角色先用佔位圖（B01–B08 同檔名、透明底 PNG），真圖去背後直接替換。
 - 美術線（CEO 馬斯克安排、YT 專案負責人在 Flow 生圖）：B01、B03、B06、B07、B08 第一輪通過；B05 換較佳候選；B04 重生中；底色藍幕 #0047BB，畫風照 B02-c2；B02（綠底）要不要重生等去背試驗結果。素材在 assets/studio/builtin/raw/，尚未 commit，程式線不動 assets/ 既有檔案。
@@ -58,8 +66,8 @@
 | --- | --- | --- |
 | P1-b | 核心契約：角色/狀態機/辦公室物件模型、studio-layout.json 儲存、REST + SignalR 事件、佔位圖與 manifest；P1-a 小修 | 2026-12-12 審查員第 1 輪 PASS |
 | P1-e | 去背工具（build 腳本，RGB 距離 ≤60 邊緣填色、整張圖處理）＋試驗報告 | 2026-12-12 審查員第 1 輪 PASS；B02 綠底可去背，不需為去背重生 |
-| P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 2026-12-12 派工 |
-| P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 待開 |
+| P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 2026-12-12 審查員第 1 輪 PASS |
+| P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 2026-12-12 派工 |
 | P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 待開 |
 | P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 待開 |
 

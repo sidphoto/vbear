@@ -79,6 +79,19 @@ Hub `/hubs/studio`, server to client only (there are no client-to-server methods
 | `LayoutChanged` | `LayoutChanged { revision, layout }` (whole `StudioLayout`) | after a saved layout change. Ignore an event whose `revision` is not newer than yours |
 | `BearStateChanged` | `BearStateChanged { bearId, state, fromState, anchorId, path, utcTime }` | a bear changed state; also sent to one client right after it connects, once per bear, with `fromState: null` (this is how every client learns the boot state, all `idle`). `anchorId` and `path` (waypoint ids) are set only for walking states and `atAnchor` |
 
+### Front end (P1-c)
+
+`src/VBear.Studio.Web/src`: `main.tsx` wraps `App` in `StudioProvider`, which owns the **single** `/hubs/studio` connection (`useStudio` and `useHeartbeat` are thin readers of its context). Pure logic lives in `studio/` and is covered by `npm test` (Node built-in `node --test`, no extra packages):
+
+| File | Role |
+| --- | --- |
+| `studio/state.ts` | reducers for bear state and layout: `applyBearEvent`, `applyBearsSnapshot`, `newerLayout`, handoff ack ("收到！" for 3 s after the sender leaves `walkingHandoff`) |
+| `studio/placement.ts` | where a bear stands for each state, bubble text, drag target cell, grid bounds |
+| `studio/api.ts` | `moveObject` (`PUT /api/studio/objects/{id}/position`, never throws, zh-TW error and revert) and `loadStudio` |
+| `studio/OfficeCanvas.tsx` | the 24x14 floor: percentage-positioned elements inside a container-query box, so it scales with the window; pointer-event drag in edit mode |
+
+Race rule: a `BearStateChanged` event applies when its `utcTime` is not older than the current state; the REST snapshot (loaded after connect and after every reconnect) only replaces a bear's state when it is strictly newer, so a snapshot that arrives late never overwrites a newer pushed event. A layout replaces the current one only when its `revision` is newer. All object and bear images come from `/api/studio/assets/{assetId}`. For `walkingHandoff` the front end reads `anchorId` as the receiving bear id (display only; the server does not enforce it; walking itself is P1-d).
+
 ## Exit codes and port fallback
 
 `VBear.Host` (`HostStartup`) returns a fixed exit code; failures print one zh-TW line to stderr, never a stack trace.

@@ -300,6 +300,10 @@ public class StudioDevEndpointTests
 
         Assert.Equal(HttpStatusCode.BadRequest, (await host.DevState("editor-bear", "flying")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await host.DevState("editor-bear", "42")).StatusCode);
+        // A numeric string must not be accepted as an enum value, even a defined one such as "0" or "1".
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.DevState("editor-bear", "0")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.DevState("editor-bear", "1")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.DevState("editor-bear", " 1 ")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await host.DevState("nobody-bear", "working")).StatusCode);
     }
 

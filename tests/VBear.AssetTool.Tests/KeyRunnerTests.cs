@@ -77,6 +77,15 @@ public sealed class KeyRunnerTests : IDisposable
     }
 
     [Fact]
+    public void RefusesOutputFolderThatContainsAnInputEvenWhenCaseDiffers()
+    {
+        // macOS and Windows file systems ignore case, so "IN" and "in" are the same folder.
+        var a = MakeInput("A1", KeyingOptions.DefaultBackground);
+        var shouty = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(a)!)!, "IN");
+        Assert.Throws<InvalidOperationException>(() => KeyRunner.GuardOutputDirectory(shouty, [a]));
+    }
+
+    [Fact]
     public void RejectsDuplicateStems()
     {
         var a = MakeInput("A1", KeyingOptions.DefaultBackground);

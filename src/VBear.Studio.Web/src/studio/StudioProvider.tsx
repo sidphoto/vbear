@@ -1,0 +1,127 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { HubConnectionBuilder, HubConnectionState } from "@microsoft/signalr";
+import {
+  HubEvents,
+  type BearStateChanged,
+  type Heartbeat,
+  type LayoutChanged,
+  type StudioLayout,
+} from "./../contracts";
+import { loadStudio } from "./api";
+import {
+  applyBearEvent,
+  applyBearsSnapshot,
+  bearViews,
+  emptyBearsModel,
+  newerLayout,
+  type BearView,
+} from "./state";
+
+export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected";
+
+export interface StudioContextValue {
+  beat: Heartbeat | null;
+  status: ConnectionStatus;
+  bears: BearView[] | null;
+  layout: StudioLayout | null;
+  error: string | null;
+  /** Take a layout the server just returned (for example after a move), unless ours is already newer. */
+  acceptLayout: (layout: StudioLayout) => void;
+}
+
+const StudioContext = createContext<StudioContextValue | null>(null);
+
+/**
+ * Owns the single /hubs/studio connection for the whole page: heartbeat, layout and bear events all arrive on it.
+ * REST is read after the hub is up and again after every reconnect. A snapshot never overwrites newer pushed state.
+ */
+export function StudioProvider({ children }: { children: ReactNode }) {
+  const [beat, setBeat] = useState<Heartbeat | null>(null);
+  const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [model, setModel] = useState(emptyBearsModel);
+  const [layout, setLayout] = useState<StudioLayout | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    // StrictMode mounts, unmounts and remounts: ignore everything from a connection that was torn down.
+    let disposed = false;
+    const connection = new HubConnectionBuilder().withUrl("/hubs/studio").withAutomaticReconnect().build();
+
+    connection.on(HubEvents.heartbeat, (b: Heartbeat) => {
+      if (!disposed) setBeat(b);
+    });
+    connection.on(HubEvents.bearStateChanged, (c: BearStateChanged) => {
+      if (disposed) return;
+      const t = Date.now();
+      setModel((m) => applyBearEvent(m, c, t));
+      setNow(t);
+    });
+    connection.on(HubEvents.layoutChanged, (e: LayoutChanged) => {
+      if (!disposed) setLayout((prev) => newerLayout(prev, e.layout));
+    });
+
+    async function load() {
+      try {
+        const data = await loadStudio();
+        if (disposed) return;
+        setModel((m) => applyBearsSnapshot(m, data.bears));
+        setLayout((prev) => newerLayout(prev, data.layout));
+        setNow(Date.now());
+        setError(null);
+      } catch (e) {
+        if (!disposed) setError(`讀不到辦公室資料（${e instanceof Error ? e.message : String(e)}）`);
+      }
+    }
+
+    connection.onreconnecting(() => {
+      if (!disposed) setStatus("reconnecting");
+    });
+    connection.onreconnected(() => {
+      if (disposed) return;
+      setStatus("connected");
+      void load();
+    });
+    connection.onclose(() => {
+      if (!disposed) setStatus("disconnected");
+    });
+
+    // Load after the hub is connected so no change falls between the REST read and the subscription.
+    connection
+      .start()
+      .then(() => {
+        if (!disposed) setStatus("connected");
+      })
+      .catch(() => {
+        if (!disposed) setStatus("disconnected");
+      })
+      .then(load);
+
+    return () => {
+      disposed = true;
+      if (connection.state !== HubConnectionState.Disconnected) void connection.stop();
+    };
+  }, []);
+
+  // "收到！" is shown for a few seconds: wake up once when the soonest one runs out.
+  useEffect(() => {
+    const future = Object.values(model.ackUntil).filter((t) => t > Date.now());
+    if (future.length === 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(...future) - Date.now() + 30);
+    return () => clearTimeout(timer);
+  }, [model.ackUntil, now]);
+
+  const acceptLayout = useCallback((next: StudioLayout) => setLayout((prev) => newerLayout(prev, next)), []);
+  const bears = useMemo(() => bearViews(model, now), [model, now]);
+  const value = useMemo(
+    () => ({ beat, status, bears, layout, error, acceptLayout }),
+    [beat, status, bears, layout, error, acceptLayout],
+  );
+  return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
+}
+
+export function useStudioContext(): StudioContextValue {
+  const ctx = useContext(StudioContext);
+  if (!ctx) throw new Error("useStudio must be used inside <StudioProvider>");
+  return ctx;
+}

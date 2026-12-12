@@ -70,7 +70,7 @@ public static partial class StudioEndpoints
                 {
                     return Error(400, "請求內容不是正確的 JSON，需要 {\"state\": \"working\"}。");
                 }
-                if (body?.State is null || !Enum.TryParse<BearState>(body.State, ignoreCase: true, out var state) || !Enum.IsDefined(state))
+                if (body?.State is null || !TryParseStateName(body.State, out var state))
                     return Error(400, $"不認得的狀態。可用：{string.Join("、", Enum.GetNames<BearState>())}。");
 
                 try
@@ -90,6 +90,14 @@ public static partial class StudioEndpoints
                 }
             });
         }
+    }
+
+    /// <summary>Only the state names count. A numeric string such as "0" would otherwise parse to an enum value.</summary>
+    private static bool TryParseStateName(string text, out BearState state)
+    {
+        state = default;
+        var name = Enum.GetNames<BearState>().FirstOrDefault(n => string.Equals(n, text, StringComparison.OrdinalIgnoreCase));
+        return name is not null && Enum.TryParse(name, out state);
     }
 
     private static IResult Error(int status, string message, IReadOnlyList<string>? details = null) =>

@@ -61,7 +61,7 @@ public static class KeyRunner
                 $"拒絕寫入 assets/ 底下：{full}。去背成品只能放 artifacts/，要不要搬進 assets 由負責人決定。");
         var outPrefix = full.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         foreach (var f in inputFiles)
-            if (Path.GetFullPath(f).StartsWith(outPrefix, StringComparison.Ordinal))
+            if (Path.GetFullPath(f).StartsWith(outPrefix, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"輸出資料夾不可包含輸入檔：{f}");
     }
 
