@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="工位桌佔位圖">
+  <title>desk 工位桌（佔位圖）</title>
+  <rect x="16" y="90" width="224" height="22" rx="8" fill="#8b6b4a" stroke="#4b3621" stroke-width="4"/><rect x="28" y="112" width="14" height="96" fill="#6b4f33"/><rect x="214" y="112" width="14" height="96" fill="#6b4f33"/><rect x="70" y="30" width="116" height="60" rx="6" fill="#111827" stroke="#4b5563" stroke-width="4"/><rect x="82" y="42" width="92" height="36" rx="3" fill="#1e3a5f"/>
+  <text x="128" y="248" text-anchor="middle" font-family="-apple-system, 'PingFang TC', 'Noto Sans TC', sans-serif" font-size="22" font-weight="700" fill="#e5e7eb">工位桌</text>
+</svg>

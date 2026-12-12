@@ -11,3 +11,22 @@ h1 { margin: 0; font-size: 2rem; }
 .status-connected { background: #2e7d4f; }
 .status-reconnecting, .status-connecting { background: #9a7a1e; }
 .status-disconnected { background: #8b2f2f; }
+.studio { max-width: 760px; }
+.studio .card + .card { margin-top: 20px; }
+h2 { margin: 0 0 16px; font-size: 1.25rem; }
+.muted { color: #b9b2a3; }
+.error { color: #ff9a9a; }
+.bear-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.bear { display: flex; align-items: center; gap: 12px; background: #1f1e27; border-radius: 12px; padding: 10px 14px; }
+.bear img { border-radius: 8px; background: #2a2833; }
+.bear-name { font-weight: 700; font-size: 1.05rem; padding-left: 8px; border-left: 4px solid #888; }
+.bear-state { margin-top: 4px; padding-left: 12px; color: #b9b2a3; }
+.state-working { color: #7fe3a0; }
+.state-waitingReview { color: #ffd45e; }
+.state-walkingHandoff, .state-walkingToAnchor { color: #8ec5ff; }
+.studio { padding: 24px; }
+.subtitle { margin-bottom: 16px; }
+.heart { display: flex; align-items: center; gap: 28px; padding: 14px 24px; }
+.heart .label { margin-top: 0; }
+.heart .seq { font-size: 2rem; line-height: 1.1; }
+.heart .time { font-size: 0.95rem; }

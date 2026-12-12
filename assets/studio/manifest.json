@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "assets": [
+    {
+      "id": "B01",
+      "kind": "bear",
+      "label": "剪輯熊 坐",
+      "candidates": [
+        "builtin/keyed/B01.png",
+        "placeholder/B01.svg"
+      ]
+    },
+    {
+      "id": "B02",
+      "kind": "bear",
+      "label": "剪輯熊 站",
+      "candidates": [
+        "builtin/keyed/B02.png",
+        "placeholder/B02.svg"
+      ]
+    },
+    {
+      "id": "B03",
+      "kind": "bear",
+      "label": "圖文熊 坐",
+      "candidates": [
+        "builtin/keyed/B03.png",
+        "placeholder/B03.svg"
+      ]
+    },
+    {
+      "id": "B04",
+      "kind": "bear",
+      "label": "圖文熊 站",
+      "candidates": [
+        "builtin/keyed/B04.png",
+        "placeholder/B04.svg"
+      ]
+    },
+    {
+      "id": "B05",
+      "kind": "bear",
+      "label": "發布熊 坐",
+      "candidates": [
+        "builtin/keyed/B05.png",
+        "placeholder/B05.svg"
+      ]
+    },
+    {
+      "id": "B06",
+      "kind": "bear",
+      "label": "發布熊 站",
+      "candidates": [
+        "builtin/keyed/B06.png",
+        "placeholder/B06.svg"
+      ]
+    },
+    {
+      "id": "B07",
+      "kind": "bear",
+      "label": "客服熊 坐",
+      "candidates": [
+        "builtin/keyed/B07.png",
+        "placeholder/B07.svg"
+      ]
+    },
+    {
+      "id": "B08",
+      "kind": "bear",
+      "label": "客服熊 站",
+      "candidates": [
+        "builtin/keyed/B08.png",
+        "placeholder/B08.svg"
+      ]
+    },
+    {
+      "id": "desk",
+      "kind": "furniture",
+      "label": "工位桌",
+      "candidates": [
+        "builtin/keyed/desk.png",
+        "placeholder/desk.svg"
+      ]
+    },
+    {
+      "id": "sofa",
+      "kind": "furniture",
+      "label": "沙發",
+      "candidates": [
+        "builtin/keyed/sofa.png",
+        "placeholder/sofa.svg"
+      ]
+    },
+    {
+      "id": "coffee",
+      "kind": "furniture",
+      "label": "咖啡機",
+      "candidates": [
+        "builtin/keyed/coffee.png",
+        "placeholder/coffee.svg"
+      ]
+    },
+    {
+      "id": "charger",
+      "kind": "furniture",
+      "label": "充電座",
+      "candidates": [
+        "builtin/keyed/charger.png",
+        "placeholder/charger.svg"
+      ]
+    },
+    {
+      "id": "plant",
+      "kind": "furniture",
+      "label": "盆栽",
+      "candidates": [
+        "builtin/keyed/plant.png",
+        "placeholder/plant.svg"
+      ]
+    }
+  ]
+}

@@ -36,6 +36,13 @@
 - 已修：埠被佔用時自動改用 127.0.0.1 空埠並印繁中說明；其他綁定失敗印繁中訊息、結束碼 3（loopback 拒絕仍為 2）。見 docs/ARCHITECTURE.md「Exit codes and port fallback」、docs/evidence/p1a-port-fallback.png。
 - 2026-12-09 審查員第 1 輪 PASS（ea30f74、cb35341）；本機 commit，未 push。非阻擋建議（HostStartup 註解位置、HeartbeatService 的 OperationCanceledException 過濾）併入 P1-b。
 
+### P1-b 實作結果（2026-12-12，待審）
+- Core：`StudioObject`／`StudioLayout`／驗證／預設佈局、`BearDefinition`（B01–B08）、`BearStateMachine` 轉移表與 `BearRoster`；Data：`StudioLayoutStore`（`$VBEAR2_HOME/studio-layout.json`，原子寫入、壞檔改名保留）、`StudioAssetCatalog`（keyed 優先、佔位圖備援）；Host：REST、SignalR `LayoutChanged`／`BearStateChanged`、Development 限定的 dev 狀態端點。
+- 契約見 docs/ARCHITECTURE.md「Studio data and REST」與「SignalR events」；前端型別在 `src/VBear.Studio.Web/src/contracts.ts`。
+- 佔位圖與 `assets/studio/manifest.json` 已入庫；真圖去背後放進 `assets/studio/builtin/keyed/<id>.png` 即自動替換。
+- P1-a 兩項小修已併入。整窗截圖：docs/evidence/p1b-bears.png。
+- 已知取捨：熊的初始狀態在「用戶端連線時」逐隻推送（開機當下沒有用戶端可收）；佈局移動不檢查物件重疊（只檢查網格邊界）。
+
 ### 2026-12-12 董事長指示：架構先做、趕工；程式與美術分兩條線並行
 - 程式線不等小黑熊圖：角色先用佔位圖（B01–B08 同檔名、透明底 PNG），真圖去背後直接替換。
 - 美術線（CEO 馬斯克安排、YT 專案負責人在 Flow 生圖）：B01、B03、B06、B07、B08 第一輪通過；B05 換較佳候選；B04 重生中；底色藍幕 #0047BB，畫風照 B02-c2；B02（綠底）要不要重生等去背試驗結果。素材在 assets/studio/builtin/raw/，尚未 commit，程式線不動 assets/ 既有檔案。
@@ -43,8 +50,8 @@
 
 | 單號 | 內容 | 狀態 |
 | --- | --- | --- |
-| P1-b | 核心契約：角色/狀態機/辦公室物件模型、studio-layout.json 儲存、REST + SignalR 事件、佔位圖與 manifest；P1-a 小修 | 2026-12-12 派工 |
-| P1-e | 去背工具（build 腳本，RGB 距離 ≤60 邊緣填色、整張圖處理）＋試驗報告 | 待開 |
+| P1-b | 核心契約：角色/狀態機/辦公室物件模型、studio-layout.json 儲存、REST + SignalR 事件、佔位圖與 manifest；P1-a 小修 | 2026-12-12 審查員第 1 輪 PASS |
+| P1-e | 去背工具（build 腳本，RGB 距離 ≤60 邊緣填色、整張圖處理）＋試驗報告 | 2026-12-12 派工 |
 | P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 待開 |
 | P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 待開 |
 | P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 待開 |

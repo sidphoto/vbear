@@ -1,24 +1,24 @@
-# VBear 2.0 architecture (Phase 0 skeleton)
+# VBear 2.0 architecture (Phase 1: core contracts)
 
 ```
  Photino native window (WKWebView)
           |  loads http://127.0.0.1:<free port>/
           v
  VBear.Host  --  ASP.NET Core Minimal API + SignalR
-   GET /api/health
-   hub /hubs/studio  --"Heartbeat" {sequence, utcTime}, every 1 s-->  VBear.Studio.Web (React 19)
+   GET /api/health, /api/studio/*        (REST, see below)
+   hub /hubs/studio  --Heartbeat / LayoutChanged / BearStateChanged-->  VBear.Studio.Web (React 19)
    static files: Studio.Web build output (src/VBear.Studio.Web/dist, or wwwroot next to the binary)
 ```
 
 | Project | Role |
 | --- | --- |
-| `src/VBear.Core` | Shared contracts and pure logic (`Heartbeat`, `HeartbeatSource`) |
+| `src/VBear.Core` | Shared contracts and pure logic: `Heartbeat`; `Studio/` (`StudioObject`, `StudioLayout`, validator, default layout, events); `Bears/` (`BearDefinition`, `BearState`, `BearStateMachine`, `BearRoster`) |
 | `src/VBear.Mcp` | External MCP client side (Editkin etc.). Placeholder; Phase 2 |
 | `src/VBear.Agents` | Agent orchestration. Placeholder |
-| `src/VBear.Data` | Persistence. Placeholder |
+| `src/VBear.Data` | Persistence: `StudioLayoutStore` (`$VBEAR2_HOME/studio-layout.json`), `StudioLayoutService`, `StudioAssetCatalog` (asset id to file) |
 | `src/VBear.Host` | Entry point: Kestrel, SignalR hub, Photino window. `--headless` or `VBEAR_HEADLESS=1` skips the window |
 | `src/VBear.Studio.Web` | TypeScript + React 19 + Vite UI; talks to the hub with `@microsoft/signalr` |
-| `tests/*` | xunit: Core, Mcp, and Host (TestServer + real SignalR client) |
+| `tests/*` | xunit: Core, Data, Mcp, and Host (TestServer + real SignalR client) |
 
 ## Run
 
@@ -29,6 +29,55 @@ dotnet test VBear.sln
 ```
 
 Frontend dev with hot reload: `dotnet run --project src/VBear.Host -- --headless --urls http://127.0.0.1:5080`, then `npm run dev` (Vite proxies `/hubs` and `/api` to 5080).
+
+## Studio data and REST
+
+User data lives in `$VBEAR2_HOME` (default `~/.vbear2`, never the v1 `~/.vbear`). Tests always point it at a temp folder.
+
+- `studio-layout.json`: the office layout (24x14 grid, objects, waypoints, `revision`). Missing file: the built-in "自媒體創作軍團" layout (4 workstations, coffee, charger, sofa, plant). Writes go to a temp file and are renamed over the target. A file that cannot be parsed or fails validation is renamed `studio-layout.json.corrupt-<utc time>` (kept, never overwritten), a zh-TW warning is logged, and the default is used.
+- JSON everywhere (file, REST, SignalR): camelCase, enums as camelCase strings (`"workstation"`, `"waitingReview"`).
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/studio/layout` | `StudioLayout` |
+| `PUT /api/studio/objects/{id}/position` body `{gridX, gridY}` | 200 with the new `StudioLayout` (revision + 1, saved, `LayoutChanged` pushed). 400 `ApiError` (zh-TW) for a bad body or a position outside the grid; 404 for an unknown object |
+| `GET /api/studio/bears` | `BearSummary[]` (id, name, vColor, sittingAssetId, standingAssetId, state, stateSince) |
+| `GET /api/studio/assets/{assetId}` | The picture for a manifest-registered asset id, 404 otherwise. Id must match `[A-Za-z0-9_-]{1,64}`; files must stay inside `assets/studio` (symlinks resolved); PNG magic bytes are checked; `nosniff` and a restrictive CSP are sent; `Cache-Control: no-cache` |
+| `POST /api/dev/bears/{id}/state` body `{state, anchorId?, path?}` | **Development only** (not mapped, so 404, in any other environment). 200 with the `BearStateChanged`; 400 unknown state; 404 unknown bear; 409 illegal transition (message lists the legal next states) |
+
+### Assets
+
+`assets/studio/manifest.json` registers each asset id with candidate files in priority order. Every id lists `builtin/keyed/<id>.png` (cut-out art) first and `placeholder/<id>.svg` second, so dropping real art into `builtin/keyed/` replaces the placeholder on the next request, with no code change. `builtin/raw/` (unprocessed generations) is never served. Asset ids: bears `B01`–`B08` (sitting/standing pairs, see below), furniture `desk`, `sofa`, `coffee`, `charger`, `plant`. The folder is found through `Studio:AssetsRoot` or by walking up from the binary to the nearest `assets/studio/manifest.json`.
+
+| Bear | id | sitting | standing |
+| --- | --- | --- | --- |
+| 剪輯熊 | `editor-bear` | `B01` | `B02` |
+| 圖文熊 | `design-bear` | `B03` | `B04` |
+| 發布熊 | `publish-bear` | `B05` | `B06` |
+| 客服熊 | `support-bear` | `B07` | `B08` |
+
+### Bear state machine
+
+States: `idle`, `working`, `waitingReview`, `walkingHandoff`, `walkingToAnchor`, `atAnchor`. Every bear starts `idle`. An illegal move throws (`InvalidBearTransitionException`); the dev endpoint reports it as 409.
+
+| From | May go to |
+| --- | --- |
+| `idle` | `working`, `walkingToAnchor` |
+| `working` | `waitingReview`, `idle` |
+| `waitingReview` | `walkingHandoff`, `working`, `idle` |
+| `walkingHandoff` | `idle` |
+| `walkingToAnchor` | `atAnchor`, `idle`, `working` |
+| `atAnchor` | `idle`, `working`, `walkingToAnchor` |
+
+### SignalR events
+
+Hub `/hubs/studio`, server to client only (there are no client-to-server methods yet). C# records live in `src/VBear.Core`; the TypeScript mirror is `src/VBear.Studio.Web/src/contracts.ts`. Field names must match.
+
+| Event | Payload (C# record) | When |
+| --- | --- | --- |
+| `Heartbeat` | `Heartbeat { sequence, utcTime }` | every `Studio:HeartbeatIntervalMs` (1 s) |
+| `LayoutChanged` | `LayoutChanged { revision, layout }` (whole `StudioLayout`) | after a saved layout change. Ignore an event whose `revision` is not newer than yours |
+| `BearStateChanged` | `BearStateChanged { bearId, state, fromState, anchorId, path, utcTime }` | a bear changed state; also sent to one client right after it connects, once per bear, with `fromState: null` (this is how every client learns the boot state, all `idle`). `anchorId` and `path` (waypoint ids) are set only for walking states and `atAnchor` |
 
 ## Exit codes and port fallback
 

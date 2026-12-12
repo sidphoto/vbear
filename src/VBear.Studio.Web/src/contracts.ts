@@ -1,0 +1,107 @@
+// Wire contracts shared with the C# Host. Keep field names and enum strings identical to
+// src/VBear.Core (BearState, BearStateChanged, LayoutChanged, StudioLayout, ...) and to the
+// "SignalR events" / "REST" tables in docs/ARCHITECTURE.md. JSON is camelCase; enums are camelCase strings.
+
+export type BearState =
+  | "idle"
+  | "working"
+  | "waitingReview"
+  | "walkingHandoff"
+  | "walkingToAnchor"
+  | "atAnchor";
+
+export type ObjectKind = "workstation" | "decoration" | "interactiveAnchor" | "hudWidget";
+export type AnchorBehavior = "none" | "coffee" | "charge" | "lounge" | "inboxDropZone";
+
+export interface StudioObject {
+  id: string;
+  name: string;
+  kind: ObjectKind;
+  behavior: AnchorBehavior;
+  assetId: string;
+  gridX: number;
+  gridY: number;
+  widthCells: number;
+  heightCells: number;
+  zIndex: number;
+  assignedBotId: string | null;
+}
+
+export interface Waypoint {
+  id: string;
+  gridX: number;
+  gridY: number;
+  links: string[];
+}
+
+export interface StudioLayout {
+  schemaVersion: number;
+  columns: number;
+  rows: number;
+  revision: number;
+  objects: StudioObject[];
+  waypoints: Waypoint[];
+}
+
+/** GET /api/studio/bears (one entry per bear). */
+export interface BearSummary {
+  id: string;
+  name: string;
+  vColor: string;
+  sittingAssetId: string;
+  standingAssetId: string;
+  state: BearState;
+  stateSince: string; // ISO-8601 UTC
+}
+
+// ---- SignalR (hub /hubs/studio, server -> client) ----
+
+export const HubEvents = {
+  heartbeat: "Heartbeat",
+  layoutChanged: "LayoutChanged",
+  bearStateChanged: "BearStateChanged",
+} as const;
+
+export interface Heartbeat {
+  sequence: number;
+  utcTime: string;
+}
+
+/** `fromState` is null for the first report of a bear (a new client connecting). */
+export interface BearStateChanged {
+  bearId: string;
+  state: BearState;
+  fromState: BearState | null;
+  anchorId: string | null;
+  path: string[] | null; // waypoint ids, only for walking states
+  utcTime: string;
+}
+
+/** Whole layout plus its revision; ignore an event whose revision is not newer than yours. */
+export interface LayoutChanged {
+  revision: number;
+  layout: StudioLayout;
+}
+
+// ---- REST bodies ----
+
+/** PUT /api/studio/objects/{id}/position */
+export interface MoveObjectRequest {
+  gridX: number;
+  gridY: number;
+}
+
+/** Every failed /api/studio and /api/dev call: a zh-TW message plus optional details. */
+export interface ApiError {
+  error: string;
+  details?: string[] | null;
+}
+
+/** POST /api/dev/bears/{id}/state (Development only). */
+export interface DevBearStateRequest {
+  state: BearState;
+  anchorId?: string | null;
+  path?: string[] | null;
+}
+
+export const assetUrl = (assetId: string) => `/api/studio/assets/${encodeURIComponent(assetId)}`;

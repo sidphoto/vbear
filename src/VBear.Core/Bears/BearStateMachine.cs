@@ -1,0 +1,114 @@
+namespace VBear.Core.Bears;
+
+public sealed class InvalidBearTransitionException(string bearId, BearState from, BearState to)
+    : InvalidOperationException($"熊 {bearId} 不能從 {from} 直接變成 {to}。")
+{
+    public string BearId { get; } = bearId;
+    public BearState From { get; } = from;
+    public BearState To { get; } = to;
+}
+
+/// <summary>
+/// Pushed to every client when a bear changes state. <see cref="FromState"/> is null for the first report
+/// (boot or a new client connecting). <see cref="AnchorId"/> and <see cref="Path"/> (waypoint ids) are set for
+/// the walking states.
+/// </summary>
+public sealed record BearStateChanged(
+    string BearId,
+    BearState State,
+    BearState? FromState,
+    string? AnchorId,
+    IReadOnlyList<string>? Path,
+    DateTimeOffset UtcTime);
+
+/// <summary>One bear's state with an explicit transition table; illegal moves throw. Time comes from a <see cref="TimeProvider"/>.</summary>
+public sealed class BearStateMachine
+{
+    private static readonly IReadOnlyDictionary<BearState, BearState[]> Allowed = new Dictionary<BearState, BearState[]>
+    {
+        [BearState.Idle] = [BearState.Working, BearState.WalkingToAnchor],
+        [BearState.Working] = [BearState.WaitingReview, BearState.Idle],
+        [BearState.WaitingReview] = [BearState.WalkingHandoff, BearState.Working, BearState.Idle],
+        [BearState.WalkingHandoff] = [BearState.Idle],
+        [BearState.WalkingToAnchor] = [BearState.AtAnchor, BearState.Idle, BearState.Working],
+        [BearState.AtAnchor] = [BearState.Idle, BearState.Working, BearState.WalkingToAnchor],
+    };
+
+    private readonly TimeProvider _clock;
+
+    public BearStateMachine(string bearId, TimeProvider? clock = null)
+    {
+        BearId = bearId;
+        _clock = clock ?? TimeProvider.System;
+        State = BearState.Idle;
+        Since = _clock.GetUtcNow();
+    }
+
+    public string BearId { get; }
+    public BearState State { get; private set; }
+    public DateTimeOffset Since { get; private set; }
+
+    public static bool CanTransition(BearState from, BearState to) => Allowed[from].Contains(to);
+
+    public static IReadOnlyList<BearState> NextStates(BearState from) => Allowed[from];
+
+    /// <summary>The first report for this bear: current state, no previous one.</summary>
+    public BearStateChanged Snapshot() => new(BearId, State, null, null, null, Since);
+
+    public BearStateChanged Transition(BearState to, string? anchorId = null, IReadOnlyList<string>? path = null)
+    {
+        if (!CanTransition(State, to)) throw new InvalidBearTransitionException(BearId, State, to);
+        var from = State;
+        State = to;
+        Since = _clock.GetUtcNow();
+        var walking = to is BearState.WalkingToAnchor or BearState.WalkingHandoff or BearState.AtAnchor;
+        return new BearStateChanged(BearId, to, from, walking ? anchorId : null, walking ? path : null, Since);
+    }
+}
+
+/// <summary>All bears' machines, safe to use from several requests at once.</summary>
+public sealed class BearRoster
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, BearStateMachine> _machines;
+
+    public BearRoster(TimeProvider? clock = null)
+    {
+        _machines = BearCatalog.All.ToDictionary(b => b.Id, b => new BearStateMachine(b.Id, clock));
+    }
+
+    public IReadOnlyList<BearStateChanged> Snapshots()
+    {
+        lock (_gate) return [.. BearCatalog.All.Select(b => _machines[b.Id].Snapshot())];
+    }
+
+    public IReadOnlyList<BearSummary> Summaries()
+    {
+        lock (_gate)
+            return [.. BearCatalog.All.Select(b =>
+            {
+                var m = _machines[b.Id];
+                return new BearSummary(b.Id, b.Name, b.VColor, b.SittingAssetId, b.StandingAssetId, m.State, m.Since);
+            })];
+    }
+
+    /// <summary>Throws <see cref="KeyNotFoundException"/> for an unknown bear and <see cref="InvalidBearTransitionException"/> for an illegal move.</summary>
+    public BearStateChanged Transition(string bearId, BearState to, string? anchorId = null, IReadOnlyList<string>? path = null)
+    {
+        lock (_gate)
+        {
+            if (!_machines.TryGetValue(bearId, out var machine)) throw new KeyNotFoundException($"找不到熊 {bearId}。");
+            return machine.Transition(to, anchorId, path);
+        }
+    }
+}
+
+/// <summary>What <c>GET /api/studio/bears</c> returns for one bear.</summary>
+public sealed record BearSummary(
+    string Id,
+    string Name,
+    string VColor,
+    string SittingAssetId,
+    string StandingAssetId,
+    BearState State,
+    DateTimeOffset StateSince);

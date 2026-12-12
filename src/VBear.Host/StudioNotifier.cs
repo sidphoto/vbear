@@ -1,0 +1,15 @@
+using Microsoft.AspNetCore.SignalR;
+using VBear.Core.Bears;
+using VBear.Core.Studio;
+
+namespace VBear.Host;
+
+/// <summary>Pushes studio events to every connected client.</summary>
+public sealed class StudioNotifier(IHubContext<StudioHub> hub)
+{
+    public Task LayoutChangedAsync(StudioLayout layout, CancellationToken ct = default) =>
+        hub.Clients.All.SendAsync(StudioHub.LayoutChangedEvent, new LayoutChanged(layout.Revision, layout), ct);
+
+    public Task BearStateChangedAsync(BearStateChanged change, CancellationToken ct = default) =>
+        hub.Clients.All.SendAsync(StudioHub.BearStateChangedEvent, change, ct);
+}

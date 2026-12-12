@@ -1,6 +1,11 @@
 using Microsoft.AspNetCore.HostFiltering;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.FileProviders;
 using VBear.Core;
+using VBear.Core.Bears;
+using VBear.Data;
+using VBear.Data.Studio;
 
 namespace VBear.Host;
 
@@ -26,7 +31,31 @@ public static class StudioApp
         builder.Services.Configure<StudioOptions>(builder.Configuration.GetSection("Studio"));
         builder.Services.AddSingleton<HeartbeatSource>();
         builder.Services.AddHostedService<HeartbeatService>();
-        builder.Services.AddSignalR();
+
+        // Layout, bears, assets. Data lives under $VBEAR2_HOME (default ~/.vbear2); tests point it at a temp folder.
+        // Resolved lazily from IConfiguration (not here) so overrides added after Build, such as test hosts, still apply.
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<BearRoster>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("VBear.Layout");
+            var home = Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable]);
+            return new StudioLayoutStore(home, sp.GetRequiredService<TimeProvider>(), msg => log.LogWarning("{Message}", msg));
+        });
+        builder.Services.AddSingleton<StudioLayoutService>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("VBear.Assets");
+            var root = ResolveAssetsRoot(sp.GetRequiredService<IConfiguration>()["Studio:AssetsRoot"]);
+            var home = Vbear2Home.Resolve(sp.GetRequiredService<IConfiguration>()[Vbear2Home.EnvironmentVariable]);
+            return StudioAssetCatalog.Load(root ?? Path.Combine(home, "no-assets"), msg => log.LogWarning("{Message}", msg));
+        });
+        builder.Services.AddSingleton<StudioNotifier>();
+
+        // One JSON shape everywhere: camelCase, enums as camelCase strings.
+        var enums = new JsonStringEnumConverter(JsonNamingPolicy.CamelCase);
+        builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(enums));
+        builder.Services.AddSignalR().AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(enums));
         // HostStartup turns bind failures into one friendly line; keep the framework from also dumping the stack trace.
         StartupNoise.Configure(builder.Logging);
 
@@ -38,6 +67,7 @@ public static class StudioApp
 
         app.MapGet("/api/health", () => Results.Ok(new { status = "ok", utc = DateTimeOffset.UtcNow }));
         app.MapHub<StudioHub>(StudioHub.Route);
+        app.MapStudioApi();
 
         var webRoot = ResolveWebRoot(app.Configuration["Studio:WebRoot"]);
         if (webRoot is not null)
@@ -47,6 +77,19 @@ public static class StudioApp
             app.UseStaticFiles(new StaticFileOptions { FileProvider = files });
         }
         return app;
+    }
+
+    /// <summary>The <c>assets/studio</c> folder: explicit setting, else the nearest one above the binary that has a manifest.</summary>
+    internal static string? ResolveAssetsRoot(string? configured)
+    {
+        if (!string.IsNullOrWhiteSpace(configured)) return Directory.Exists(configured) ? Path.GetFullPath(configured) : null;
+
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var studio = Path.Combine(dir.FullName, "assets", "studio");
+            if (File.Exists(Path.Combine(studio, StudioAssetCatalog.ManifestFileName))) return studio;
+        }
+        return null;
     }
 
     /// <summary>Explicit setting first, then wwwroot next to the binary, then the dev build output.</summary>

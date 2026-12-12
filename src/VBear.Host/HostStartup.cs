@@ -8,11 +8,6 @@ namespace VBear.Host;
 public sealed record StartupOutcome(int ExitCode, WebApplication? App, string? Url);
 
 /// <summary>
-/// Starts the Host on loopback only, and turns bind failures into one friendly zh-TW line plus a fixed exit code
-/// instead of a stack trace. When the configured port is already taken it falls back to a free
-/// <c>127.0.0.1</c> port chosen by the OS; the fallback never widens what <see cref="LoopbackPolicy"/> allows.
-/// </summary>
-/// <summary>
 /// While <see cref="HostStartup"/> binds or tears down an app that failed to start, the framework logs the bind
 /// failure as an Error with a full stack trace. That is replaced by our own message, so those logs are dropped
 /// for the duration. Everything else, including later runtime errors, is logged as usual.
@@ -52,6 +47,11 @@ internal static class StartupNoise
     }
 }
 
+/// <summary>
+/// Starts the Host on loopback only, and turns bind failures into one friendly zh-TW line plus a fixed exit code
+/// instead of a stack trace. When the configured port is already taken it falls back to a free
+/// <c>127.0.0.1</c> port chosen by the OS; the fallback never widens what <see cref="LoopbackPolicy"/> allows.
+/// </summary>
 public static class HostStartup
 {
     public const int ExitOk = 0;

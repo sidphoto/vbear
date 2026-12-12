@@ -25,7 +25,7 @@ public sealed class HeartbeatService(
                 await hub.Clients.All.SendAsync(StudioHub.HeartbeatEvent, source.Next(), stoppingToken);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Normal stop, or the host was disposed after a failed start: not a crash worth a Critical log.
         }

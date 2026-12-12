@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { HubConnectionBuilder, HubConnectionState } from "@microsoft/signalr";
 
-export interface Heartbeat {
-  sequence: number;
-  utcTime: string;
-}
+import { HubEvents, type Heartbeat } from "./contracts";
+
+export type { Heartbeat };
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting" | "disconnected";
 
@@ -21,7 +20,7 @@ export function useHeartbeat() {
       .withAutomaticReconnect()
       .build();
 
-    connection.on("Heartbeat", (b: Heartbeat) => {
+    connection.on(HubEvents.heartbeat, (b: Heartbeat) => {
       if (!disposed) setBeat(b);
     });
     connection.onreconnecting(() => {
