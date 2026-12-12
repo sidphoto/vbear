@@ -281,14 +281,23 @@ export async function approveJob(
   id: string,
   contentHash: string,
   fetchImpl: FetchLike = (i, o) => fetch(i, o),
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; job?: JobView }> {
   try {
     const res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/approve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ confirm: true, contentHash }),
     });
-    if (res.ok) return { ok: true, message: "已核准（模擬，未實際發布）。" };
+    if (res.ok) {
+      // The answer is the job in its new state; a window that cannot read it still hears the same thing over SignalR.
+      let job: JobView | undefined;
+      try {
+        job = (await res.json()) as JobView;
+      } catch {
+        job = undefined;
+      }
+      return { ok: true, message: "已核准（模擬，未實際發布）。", job };
+    }
     return { ok: false, message: await errorMessage(res, `核准失敗（HTTP ${res.status}）。`) };
   } catch {
     return { ok: false, message: "連不上辦公室服務，沒有核准。" };
@@ -305,4 +314,47 @@ export async function loadSpend(fetchImpl: FetchLike = (i, o) => fetch(i, o)): P
   } catch {
     return null;
   }
+}
+
+/** GET one artifact file as JSON (a same-origin URL the server listed). Null when it cannot be read; the caller says 「讀不到」. */
+export async function loadArtifactJson(url: string, fetchImpl: FetchLike = (i, o) => fetch(i, o)): Promise<unknown | null> {
+  try {
+    const res = await fetchImpl(url, { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+export type SaveResult = { ok: true; job: JobView } | { ok: false; message: string };
+
+/**
+ * PUT /api/jobs/{id}/artifacts/{name}: save an edited caption or publish draft. The server checks the text again, writes
+ * the file and answers with the job, whose content hash has changed with the text. Never throws.
+ */
+export async function saveArtifact(
+  id: string,
+  name: string,
+  body: unknown,
+  fetchImpl: FetchLike = (i, o) => fetch(i, o),
+): Promise<SaveResult> {
+  let res: Response;
+  try {
+    res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/artifacts/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return { ok: false, message: "連不上辦公室服務，修改沒有儲存。" };
+  }
+  if (res.ok) {
+    try {
+      return { ok: true, job: (await res.json()) as JobView };
+    } catch {
+      return { ok: false, message: "伺服器回應看不懂，修改可能已儲存，請重新打開工作台。" };
+    }
+  }
+  return { ok: false, message: await errorMessage(res, `修改沒有儲存（HTTP ${res.status}）。`) };
 }

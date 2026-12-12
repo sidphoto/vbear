@@ -180,3 +180,31 @@ export function fitsInGrid(
 ): boolean {
   return gridX >= 0 && gridY >= 0 && gridX + obj.widthCells <= layout.columns && gridY + obj.heightCells <= layout.rows;
 }
+
+/** The words for each bear state, used by the legend chips. */
+export const BEAR_STATE_LABEL: Record<BearState, string> = {
+  idle: "閒置",
+  working: "工作中",
+  waitingReview: "等待審核",
+  walkingHandoff: "交接中",
+  walkingToAnchor: "前往休息點",
+  atAnchor: "休息中",
+};
+
+/**
+ * The label of one bear's state. A bear walking to a workstation (its own desk, after a handoff) is going back to its
+ * seat, so it says 「回座位」 and not 「前往休息點」; this is the same rule as the bubble's.
+ */
+export function stateLabelFor(
+  bear: { state: BearState; anchorId: string | null },
+  isDesk: (id: string) => boolean,
+): string {
+  if (bear.state === "walkingToAnchor" && bear.anchorId && isDesk(bear.anchorId)) return "回座位";
+  return BEAR_STATE_LABEL[bear.state];
+}
+
+/** A test for a workstation's object id, from a layout. */
+export function deskTest(layout: StudioLayout): (id: string) => boolean {
+  const desks = new Set(layout.objects.filter((o) => o.kind === "workstation").map((o) => o.id));
+  return (id) => desks.has(id);
+}

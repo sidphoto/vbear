@@ -154,6 +154,19 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 整窗截圖（Photino，暫存 VBEAR2_HOME，curl 上傳並 deliver）：`docs/evidence/p3b-1-departure.png`、`p3b-2-mid-corridor.png`、`p3b-3-arrival-received.png`。
 - 已知限制／誠實註記：(1) 走回程用真實時間，`HandoffDelayMs` 只改「去程」等待；(2) 一次只處理一份工作，所以排隊是佇列順序而非多隻熊並行；(3) 重開 App 後熊都是 Idle，但工作可能仍是 WaitingReview，已用 `Idle→WalkingHandoff` 處理；(4) 「收到！」從視窗收到事件起算 2 秒，中途才連線的視窗看不到；(5) 底部狀態列對回程仍寫「前往休息點」（狀態文字只依狀態）；(6) 回座位氣泡與接棒熊名牌在抵達瞬間會部分重疊；(7) 截圖的上傳與 deliver 用 curl，不是在視窗內點「交付下一位」（按鈕流程由 npm 測試與 P3-a 的整合測試涵蓋，Photino 背景點擊仍不穩）；(8) 核准、HUD 花費是 P3-c／P3-d。
 
+### P3-c 實作結果（2026-12-12；審查員第 1 輪 PASS，已本機 commit，已派 P3-d；基底 dc8858b）
+- 後端：`FakeDesignRunner`（封面佔位 PNG、3 張輪播卡、文案）、`FakePublishRunner`（排程草稿，停在核准鎖）、`FakeSupportRunner`（關鍵字規則與私訊腳本，完成後由人手歸檔）取代 `FakePassThroughRunner`（該檔保留、不再註冊，仍有幾個測試用它）。全部離線、成本 0、輸出標 `simulated: true`，不呼叫 AI、社群平台或 ffmpeg（刻意一律不用 ffmpeg，封面是程式產生的佔位圖，圖說寫明「不是影片的畫面」）。
+- 新 `PUT /api/jobs/{id}/artifacts/{name}`（`ArtifactEditService`）：只能改 `design-copy.json`（圖文熊 `waitingReview` 時）與 `publish-draft.json`（發布熊 `awaitingApproval` 時）；403 外來 Origin、413 超過 64 KB、400 格式或內容不合、404、409 狀態不對。存檔後重新登記大小與 sha256，所以 `contentHash` 會跟著文字變，核准一定涵蓋剛存的內容。
+- 前端 `src/workbenches/`：`DesignWorkbench`（封面、輪播卡、可改文案與標籤）、`PublishWorkbench`（四平台勾選、排程時間、紅色「核准發布（模擬）」、明寫「不會真的發出去」）、`SupportWorkbench`（規則與腳本預覽）；剪輯工作台搬進同資料夾（`git mv`，歷史保留）。熊的點擊改成 `onOpenWorkbench(bearId)`，依熊 id 開對應工作台；拖檔上傳仍只限剪輯熊。有未儲存修改時核准與交付按鈕停用。
+- P3-b 審查三點建議併入：(1) 底部狀態列：走向工位時寫「回座位」，走向咖啡機等仍寫「前往休息點」（`stateLabelFor`，有測試）；(2) 走路中與跳「收到！」的熊提高圖層、走路氣泡上移，不再壓到接棒熊名牌（整窗圖已看過）；(3) `WaitUntilFreeAsync` 超過 `MaxBusyWait`（60 秒）改為丟 `HandoffBusyException`，工作 `Failed` 並帶繁中原因，單元測試用 `ManualTimeProvider` 推進 60 秒。
+- 測試：`dotnet test` Core 165、Data 109、Mcp 43、AssetTool 58、Host 206，全過（共 581），`dotnet build` 0 警告 0 錯誤；`npm test` 80 通過（本單新增 12）；`npm run build` 成功。每個 runner 有產出與檔名防穿越測試；PUT 有 403／413／400／404／409／200 測試。
+- 整窗截圖（Photino，暫存 VBEAR2_HOME，`/tmp/vbear2-p3c-run`，自製 4 秒 `testsrc2` mp4）：`docs/evidence/p3c-1-design-workbench.png`、`p3c-2-publish-workbench-lock.png`、`p3c-3-publish-approved-simulated.png`、`p3c-4-support-workbench.png`，都已打開看過。
+- 視窗內真的點過：開圖文工作台、改文案並按「儲存文案」（檔案內容確認已變）、「交付下一位」交給發布熊、開發布工作台、**按紅色「核准發布（模擬）」**（`publish-plan.json` 寫入 `已核准（模擬，未實際發布）`、`simulated: true`）、交給客服熊、按「歸檔」（歷史 4 筆都是 human，狀態 delivered／archived，帳本花費 0）。只有「上傳 mp4」和第一次「剪輯熊→圖文熊」交付是用 curl，沒有在視窗內做（Finder 檔案無法拖進 WKWebView）。
+- 已知限制／誠實註記：(1) 全部是假輸出，沒有真的 AI、沒有真的發布；(2) 發布熊等核准時氣泡仍是通用的「！完成」，以工位標籤「等你核准」為準；(3) 最右邊工位的標籤文字在畫布邊緣會被切掉（已歸檔／已核准那串較長的字），P3-d 順手處理或接受；(4) 核准後只能再交給客服熊，不能收回；(5) 時間欄用 `datetime-local`，以電腦時區轉成 UTC；(6) HUD「今日花費」仍「未知」，P3-d 接帳本；(7) 全域一次只跑一個工作；(8) `FakePassThroughRunner.cs` 未使用但沒刪，等負責人與董事長同意再刪；(9) 沒有真的 Editkin 連線。
+
+### 待決／可清理（刪任何東西都要先列清單，經負責人交 CEO 轉董事長同意）
+- `src/VBear.Agents/FakePassThroughRunner.cs`：P3-c 起不再接進正式流程，保留當測試替身（相關測試照舊，不改名、不刪）。是否刪除，P3-d 收尾時由負責人一併提出，同意前不動。（負責人 2026-12-12 13:42 決定）
+
 ## Phase 4：未開始
 
 ## Phase 4 待辦

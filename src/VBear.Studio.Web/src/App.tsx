@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Hud } from "./studio/Hud";
-import { OfficeCanvas, BEAR_STATE_LABEL } from "./studio/OfficeCanvas";
+import { OfficeCanvas } from "./studio/OfficeCanvas";
+import { deskTest, stateLabelFor } from "./studio/placement";
 import { UploadPanel } from "./studio/UploadPanel";
 import { feedBear } from "./studio/api";
 import { EDITOR_BEAR_ID } from "./studio/jobs";
-import { Workbench } from "./studio/Workbench";
+import { WorkbenchHost } from "./workbenches/WorkbenchHost";
 import { useHeartbeat, type ConnectionStatus } from "./useHeartbeat";
 import { useStudio } from "./useStudio";
 
@@ -18,7 +19,7 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
 export function App() {
   const { beat, status } = useHeartbeat();
   const { bears, layout, error, jobs, acceptJob, acceptLayout } = useStudio();
-  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchBear, setWorkbenchBear] = useState<string | null>(null);
   const [feedMessage, setFeedMessage] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [feeding, setFeeding] = useState(false);
 
@@ -54,16 +55,16 @@ export function App() {
     },
     [feeding, acceptJob],
   );
-  const closeWorkbench = useCallback(() => setWorkbenchOpen(false), []);
+  const closeWorkbench = useCallback(() => setWorkbenchBear(null), []);
   const nameOf = useCallback((id: string) => bears?.find((b) => b.id === id)?.name ?? id, [bears]);
   const onDelivered = useCallback(
     (toBearId: string) => {
-      setWorkbenchOpen(false);
+      setWorkbenchBear(null);
       setFeedMessage({ tone: "info", text: `已交給${toBearId === "archive" ? "歸檔" : nameOf(toBearId)}。` });
     },
     [nameOf],
   );
-  const editorName = bears?.find((b) => b.id === EDITOR_BEAR_ID)?.name ?? "剪輯熊";
+  const isDesk = useMemo(() => (layout ? deskTest(layout) : () => false), [layout]);
   const [editMode, setEditMode] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
 
@@ -106,7 +107,7 @@ export function App() {
       )}
       {editMode && !moveError && <p className="banner hint">編輯模式：拖曳物件到新的格子，放開後就會儲存。工位和互動點不能互相重疊。</p>}
       {editMode && <UploadPanel onLayout={acceptLayout} />}
-      {!workbenchOpen && feedMessage && (
+      {!workbenchBear && feedMessage && (
         <p className={`banner ${feedMessage.tone === "error" ? "error" : "hint"}`} role={feedMessage.tone === "error" ? "alert" : "status"} data-testid="feed-banner">
           {feedMessage.text}
         </p>
@@ -121,7 +122,7 @@ export function App() {
           onError={setMoveError}
           jobs={jobs}
           onFeed={(f) => void feed(f)}
-          onOpenWorkbench={() => setWorkbenchOpen(true)}
+          onOpenWorkbench={setWorkbenchBear}
         />
       ) : (
         !error && <p className="muted">讀取辦公室中…</p>
@@ -131,21 +132,22 @@ export function App() {
         {bears?.map((b) => (
           <span key={b.id} className={`chip state-${b.state}`} data-testid={`bear-state-${b.id}`}>
             <i style={{ background: b.vColor }} />
-            {b.name}：{BEAR_STATE_LABEL[b.state]}
+            {b.name}：{stateLabelFor(b, isDesk)}
           </span>
         ))}
         <span className="chip dim" data-testid="layout-summary">
           {layout ? `${layout.columns}×${layout.rows} 格 · 第 ${layout.revision} 版` : "佈局未知"}
         </span>
       </footer>
-      {workbenchOpen && (
-        <Workbench
-          bearId={EDITOR_BEAR_ID}
-          bearName={editorName}
+      {workbenchBear && (
+        <WorkbenchHost
+          bearId={workbenchBear}
+          bearName={nameOf(workbenchBear)}
           jobs={jobs}
+          nameOf={nameOf}
+          acceptJob={acceptJob}
           onPickFile={(f) => void feed(f)}
           feedMessage={feedMessage}
-          nameOf={nameOf}
           onDelivered={onDelivered}
           onClose={closeWorkbench}
         />

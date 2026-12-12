@@ -187,6 +187,36 @@ public static class JobEndpoints
             };
         });
 
+        // Fine-tunes the design bear's caption or the publish bear's draft; the body is the edited text as JSON. 400: the text is
+        // not acceptable (the message says why); 409: the job is not at the step where that file can be edited; 404: no such job.
+        // The job comes back with its new content hash, which is what an approval must send.
+        app.MapPut("/api/jobs/{id}/artifacts/{name}", async (string id, string name, HttpRequest request, ArtifactEditService edits) =>
+        {
+            if (IsForeignOrigin(request)) return StudioEndpoints.Error(403, "只接受本機辦公室畫面的修改。");
+            const int max = 64 * 1024;
+            if (request.ContentLength > max) return StudioEndpoints.Error(413, "內容太大。");
+            if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } cap) cap.MaxRequestBodySize = max;
+            System.Text.Json.JsonElement body;
+            try
+            {
+                using var doc = await System.Text.Json.JsonDocument.ParseAsync(request.Body, cancellationToken: request.HttpContext.RequestAborted);
+                body = doc.RootElement.Clone();
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or BadHttpRequestException)
+            {
+                return StudioEndpoints.Error(400, "送來的內容不是正確的 JSON，或太大。");
+            }
+            var (outcome, job, problem) = await edits.EditAsync(id, name, body, request.HttpContext.RequestAborted);
+            return outcome switch
+            {
+                EditOutcome.NotFound => StudioEndpoints.Error(404, $"找不到工作 {id}。"),
+                EditOutcome.NotEditable => StudioEndpoints.Error(400, "這個檔案不能修改。"),
+                EditOutcome.WrongState => StudioEndpoints.Error(409, "這個工作現在不能改這個檔案（已經交出去，或已核准）。"),
+                EditOutcome.Invalid => StudioEndpoints.Error(400, problem),
+                _ => Results.Ok(JobView.From(job!)),
+            };
+        });
+
         // The approval lock. Needs {"confirm": true, "contentHash": "..."}; there is no bulk or automatic approval.
         app.MapPost("/api/jobs/{id}/approve", async (string id, HttpRequest request, ApproveRequest? body, ApprovalService approvals) =>
         {

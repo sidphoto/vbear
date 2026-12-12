@@ -3,19 +3,9 @@ import { assetUrl, type JobView, type StudioLayout, type StudioObject } from "./
 import { moveObject } from "./api";
 import { EditkinLamp } from "./EditkinLamp";
 import { dragHasFiles, EDITOR_BEAR_ID, jobLabel, latestJob } from "./jobs";
-import { BEAR_CELLS, blockedBy, bubbleFor, deskHandoffLine, dragTarget, fitsInGrid, placeBear } from "./placement";
+import { BEAR_CELLS, blockedBy, bubbleFor, deskHandoffLine, deskTest, dragTarget, fitsInGrid, placeBear } from "./placement";
 import type { BearView } from "./state";
-
-const BEAR_STATE_LABEL: Record<BearView["state"], string> = {
-  idle: "閒置",
-  working: "工作中",
-  waitingReview: "等待審核",
-  walkingHandoff: "交接中",
-  walkingToAnchor: "前往休息點",
-  atAnchor: "休息中",
-};
-
-export { BEAR_STATE_LABEL };
+import { hasWorkbench, workbenchTitle } from "../workbenches/registry";
 
 interface Props {
   layout: StudioLayout;
@@ -27,8 +17,8 @@ interface Props {
   jobs: JobView[];
   /** A video was dropped on the editor bear's desk. */
   onFeed: (file: File) => void;
-  /** The editor bear or its desk was clicked. */
-  onOpenWorkbench: () => void;
+  /** A bear that has a workbench was clicked (or activated with Enter or Space). */
+  onOpenWorkbench: (bearId: string) => void;
 }
 
 interface Drag {
@@ -90,10 +80,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
     }
     return (id: string) => names.get(id);
   }, [layout, bears]);
-  const isDesk = useMemo(() => {
-    const desks = new Set(layout.objects.filter((o) => o.kind === "workstation").map((o) => o.id));
-    return (id: string) => desks.has(id);
-  }, [layout]);
+  const isDesk = useMemo(() => deskTest(layout), [layout]);
 
   const objects = useMemo(
     () => [...layout.objects].sort((a, b) => a.zIndex - b.zIndex || a.gridY - b.gridY),
@@ -138,10 +125,10 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
         }
       : {};
 
-  const openOnKey = (e: ReactKeyboardEvent) => {
+  const openOnKey = (e: ReactKeyboardEvent, bearId: string) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      onOpenWorkbench();
+      onOpenWorkbench(bearId);
     }
   };
 
@@ -280,7 +267,9 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
           const place = placeBear(layout, b, { nowMs: clock, sinceMs: Number.isNaN(sinceMs) ? clock : sinceMs });
           if (!place) return null;
           const bubble = bubbleFor(b, nameOf, isDesk);
-          const opensWorkbench = b.id === EDITOR_BEAR_ID && !editMode;
+          const opensWorkbench = hasWorkbench(b.id) && !editMode;
+          const takesFiles = b.id === EDITOR_BEAR_ID && !editMode;
+          const benchName = workbenchTitle(b.id);
           return (
             <div
               key={b.id}
@@ -300,13 +289,13 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
                 ? {
                     role: "button",
                     tabIndex: 0,
-                    "aria-label": `${b.name}：打開剪輯工作台`,
-                    title: `${b.name}：點一下打開剪輯工作台`,
-                    onClick: onOpenWorkbench,
-                    onKeyDown: openOnKey,
+                    "aria-label": `${b.name}：打開${benchName}`,
+                    title: `${b.name}：點一下打開${benchName}`,
+                    onClick: () => onOpenWorkbench(b.id),
+                    onKeyDown: (e: ReactKeyboardEvent) => openOnKey(e, b.id),
                   }
                 : {})}
-              {...dropProps(opensWorkbench)}
+              {...dropProps(takesFiles)}
             >
               {bubble && (
                 <div className={`bubble bubble-${bubble.tone}`} data-testid={`bubble-${b.id}`}>

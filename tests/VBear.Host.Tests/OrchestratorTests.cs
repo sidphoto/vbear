@@ -23,11 +23,13 @@ public sealed class OrchestratorTests : IDisposable
         public bool AllowStart { get; set; } = true;
         /// <summary>What the sink answers when asked how long the sender's walk takes.</summary>
         public TimeSpan? Walk { get; set; }
+        /// <summary>When set, the walk gives up as the choreographer does after waiting too long for a busy bear.</summary>
+        public string? BusyBear { get; set; }
         public Task<bool> BearStartedAsync(string bearId, CancellationToken ct) { lock (Log) Log.Add($"start:{bearId}:{AllowStart}"); return Task.FromResult(AllowStart); }
         public Task BearFinishedAsync(string bearId, bool success, CancellationToken ct) { lock (Log) Log.Add($"finish:{bearId}:{success}"); return Task.CompletedTask; }
         public Task JobChangedAsync(Job job, CancellationToken ct) { lock (Log) Log.Add($"job:{job.Status}"); return Task.CompletedTask; }
         public Task HandoffRequestedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"handoff:{from}>{to}"); return Task.CompletedTask; }
-        public Task<TimeSpan?> HandoffDepartedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"depart:{from}>{to}"); return Task.FromResult(Walk); }
+        public Task<TimeSpan?> HandoffDepartedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"depart:{from}>{to}"); return BusyBear is { } busy ? throw new HandoffBusyException(busy) : Task.FromResult(Walk); }
         public Task HandoffArrivedAsync(Job job, string from, string to, CancellationToken ct) { lock (Log) Log.Add($"arrived:{from}>{to}"); return Task.CompletedTask; }
         public string[] Snapshot() { lock (Log) return [.. Log]; }
         public Task GuardBlockedAsync(Job job, string reason, GuardKind kind, CancellationToken ct) { lock (Log) Log.Add($"guard:{kind}"); return Task.CompletedTask; }
@@ -61,9 +63,9 @@ public sealed class OrchestratorTests : IDisposable
         new(store, new Dictionary<string, IAgentRunner>
         {
             ["editor-bear"] = new FakeEditorRunner(TimeSpan.Zero),
-            ["design-bear"] = new FakePassThroughRunner("design-bear", TimeSpan.Zero),
-            ["publish-bear"] = new FakePassThroughRunner("publish-bear", TimeSpan.Zero),
-            ["support-bear"] = new FakePassThroughRunner("support-bear", TimeSpan.Zero),
+            ["design-bear"] = new FakeDesignRunner(TimeSpan.Zero),
+            ["publish-bear"] = new FakePublishRunner(TimeSpan.Zero),
+            ["support-bear"] = new FakeSupportRunner(TimeSpan.Zero),
         }, _sink, guard ?? Guard(), clock, walkOverride);
 
     [Fact]
@@ -333,6 +335,21 @@ public sealed class OrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_handoff_that_gave_up_waiting_for_a_busy_bear_fails_the_job_with_a_reason_and_nobody_starts()
+    {
+        var (store, orch, _, job) = await ReviewedAtEditor();
+        _sink.BusyBear = "design-bear";
+        await orch.DeliverAsync(job.Id, "design-bear", CancellationToken.None);
+        await orch.ProcessAsync(job.Id, CancellationToken.None, "editor-bear");
+
+        var failed = store.Get(job.Id)!;
+        Assert.Equal(JobStatus.Failed, failed.Status);
+        Assert.Contains("design-bear", failed.Error);
+        Assert.Contains("這次交接沒有送出", failed.Error);
+        Assert.DoesNotContain(_sink.Snapshot(), l => l.StartsWith("start:") || l.StartsWith("arrived:"));
+    }
+
+    [Fact]
     public async Task A_handoff_with_no_walk_arrives_at_once()
     {
         var (_, orch, clock, job) = await ReviewedAtEditor();
@@ -465,11 +482,12 @@ public sealed class OrchestratorTests : IDisposable
         await orch.ProcessAsync(job.Id, CancellationToken.None, "editor-bear");
         var done = store.Get(job.Id)!;
         Assert.Equal(JobStatus.WaitingReview, done.Status);
-        Assert.Equal(["design-result.json"], done.Artifacts.Select(a => a.Name));
+        Assert.Equal(["design-cover.png", "design-carousel.json", "design-copy.json"], done.Artifacts.Select(a => a.Name));
         Assert.Equal(
             ["handoff:editor-bear>design-bear", "job:Queued", "depart:editor-bear>design-bear", "arrived:editor-bear>design-bear", "start:design-bear:True", "job:Running", "finish:design-bear:True", "job:WaitingReview"],
             _sink.Log);
-        Assert.Contains("preview.mp4", File.ReadAllText(store.ResolveArtifact(job.Id, "design-result.json")!.Path)); // it was handed the editor's file
+        Assert.Equal(["preview.mp4"], done.Inherited.Select(i => i.Artifact.Name)); // it was handed the editor's file, by reference
+        Assert.Contains("clip", File.ReadAllText(store.ResolveArtifact(job.Id, "design-copy.json")!.Path)); // and wrote its text from the video's name
     }
 
     [Fact]

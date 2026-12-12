@@ -310,10 +310,10 @@ public class JobEndpointTests
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
 
         var done = await WaitForStatus(fx, job.Id, JobStatus.WaitingReview);
-        await Eventually(async () => (await Get(fx, job.Id)).BearId == "design-bear" && (await Get(fx, job.Id)).Artifacts.Count == 1);
+        await Eventually(async () => (await Get(fx, job.Id)).BearId == "design-bear" && (await Get(fx, job.Id)).Artifacts.Count == 3);
         done = await Get(fx, job.Id);
         Assert.Equal(("design-bear", "design"), (done.BearId, done.Stage));
-        Assert.Equal("design-result.json", done.Artifacts.Single().Name);
+        Assert.Equal(["design-carousel.json", "design-copy.json", "design-cover.png"], done.Artifacts.Select(a => a.Name).Order(StringComparer.Ordinal));
         var inherited = Assert.Single(done.Inherited);
         Assert.Equal(("editor-bear", "preview.mp4"), (inherited.FromBearId, inherited.Name));
         var entry = Assert.Single(done.History);
@@ -608,6 +608,142 @@ public class JobEndpointTests
         var text = await response.Content.ReadAsStringAsync();
         Assert.Contains(expected, text);
         Assert.DoesNotContain("0 MB", text);
+    }
+
+    // ---------------- P3-c: editing the copy and the draft ----------------
+
+    private static Task<HttpResponseMessage> Put(StudioFixture fx, string id, string name, object? body, string? origin = null, string? raw = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, $"/api/jobs/{id}/artifacts/{name}")
+        {
+            Content = raw is not null ? new StringContent(raw, System.Text.Encoding.UTF8, "application/json") : JsonContent.Create(body),
+        };
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        return fx.Client.SendAsync(request);
+    }
+
+    private static async Task<JobView> AtDesign(StudioFixture fx)
+    {
+        var job = await Reviewed(fx);
+        Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, job.Id, "design-bear")).StatusCode);
+        await Eventually(async () => (await Get(fx, job.Id)) is { BearId: "design-bear", Status: JobStatus.WaitingReview } j && j.Artifacts.Count == 3);
+        return await Get(fx, job.Id);
+    }
+
+    private static string DesignCopyOnDisk(StudioFixture fx, string id) =>
+        File.ReadAllText(Path.Combine(OutputDir(fx, id), FakeDesignRunner.CopyName));
+
+    [Fact]
+    public async Task The_caption_can_be_edited_while_the_design_bear_waits_and_the_saved_file_and_its_hash_follow()
+    {
+        using var fx = Fixture();
+        var before = await AtDesign(fx);
+        var oldHash = before.Artifacts.Single(a => a.Name == FakeDesignRunner.CopyName);
+
+        var response = await Put(fx, before.Id, FakeDesignRunner.CopyName, new { caption = "  新的文案  ", hashtags = new[] { "熊", "#小黑熊", "熊" } });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var view = await StudioFixture.Read<JobView>(response);
+
+        var saved = JsonSerializer.Deserialize<DesignCopy>(DesignCopyOnDisk(fx, before.Id), Json)!;
+        Assert.Equal(("新的文案", true), (saved.Caption, saved.Simulated));
+        Assert.Equal(["#熊", "#小黑熊"], saved.Hashtags);
+        var newArtifact = view.Artifacts.Single(a => a.Name == FakeDesignRunner.CopyName);
+        Assert.NotEqual(oldHash.Bytes, newArtifact.Bytes);
+        Assert.Equal(JobStatus.WaitingReview, view.Status);
+        // the other two files are untouched
+        Assert.Equal(3, view.Artifacts.Count);
+        Assert.Equal(new FileInfo(Path.Combine(OutputDir(fx, before.Id), FakeDesignRunner.CopyName)).Length, newArtifact.Bytes);
+    }
+
+    [Fact]
+    public async Task Only_the_two_texts_can_be_edited_and_bad_requests_change_nothing()
+    {
+        using var fx = Fixture();
+        var job = await AtDesign(fx);
+        var snapshot = DesignCopyOnDisk(fx, job.Id);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await Put(fx, job.Id, FakeDesignRunner.CopyName, new { caption = "x" }, origin: "https://evil.example")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Put(fx, "job-ffffffffffff", FakeDesignRunner.CopyName, new { caption = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Put(fx, "..%2Fx", FakeDesignRunner.CopyName, new { caption = "x" })).StatusCode);
+        foreach (var name in new[] { "design-cover.png", "design-carousel.json", "preview.mp4", "nothing.json", "..%2Fjob.json", "%2e%2e%2f%2e%2e%2fevil.json" })
+        {
+            var refused = await Put(fx, job.Id, name, new { caption = "x" });
+            Assert.True(refused.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound, $"{name}: {refused.StatusCode}");
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, FakeDesignRunner.CopyName, new { caption = "   " })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, FakeDesignRunner.CopyName, new { caption = "ok", hashtags = new[] { "has space" } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, FakeDesignRunner.CopyName, null, raw: "{ not json")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, FakeDesignRunner.CopyName, null, raw: "[1,2]")).StatusCode);
+        var tooBig = await Put(fx, job.Id, FakeDesignRunner.CopyName, new { caption = new string('字', 70_000) });
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooBig.StatusCode);
+
+        Assert.Equal(snapshot, DesignCopyOnDisk(fx, job.Id));
+        Assert.Empty(Directory.GetFiles(OutputDir(fx, job.Id), "*.tmp"));
+    }
+
+    [Fact]
+    public async Task A_text_cannot_be_edited_by_the_wrong_bear_or_in_the_wrong_state()
+    {
+        using var fx = Fixture();
+        var atEditor = await Reviewed(fx);
+        Assert.Equal(HttpStatusCode.Conflict, (await Put(fx, atEditor.Id, FakeDesignRunner.CopyName, new { caption = "x" })).StatusCode); // the editor holds no copy
+        Assert.Equal(HttpStatusCode.Conflict, (await Put(fx, atEditor.Id, ApprovalGate.DraftName, new { platforms = new[] { "instagram" } })).StatusCode);
+
+        // after the job has moved on to the publish bear, the design copy is no longer editable
+        var job = await AtDesign(fx);
+        Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, job.Id, "publish-bear")).StatusCode);
+        await WaitForStatus(fx, job.Id, JobStatus.AwaitingApproval);
+        Assert.Equal(HttpStatusCode.Conflict, (await Put(fx, job.Id, FakeDesignRunner.CopyName, new { caption = "太晚了" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Editing_the_draft_changes_the_content_hash_so_an_old_hash_no_longer_approves_and_the_new_one_does()
+    {
+        using var fx = Fixture();
+        var job = await Reviewed(fx);
+        await Deliver(fx, job.Id, "publish-bear");
+        var held = await WaitForStatus(fx, job.Id, JobStatus.AwaitingApproval);
+        var when = DateTimeOffset.UtcNow.AddDays(3);
+
+        var edited = await Put(fx, job.Id, ApprovalGate.DraftName, new { platforms = new[] { "threads", "tiktok" }, suggestedAtUtc = when, copySummary = "改過的文案" });
+        Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+        var view = await StudioFixture.Read<JobView>(edited);
+        Assert.Equal(JobStatus.AwaitingApproval, view.Status);
+        Assert.False(string.IsNullOrEmpty(view.ContentHash));
+        Assert.NotEqual(held.ContentHash, view.ContentHash);
+
+        // what the person saw before the edit can no longer open the lock
+        Assert.Equal(HttpStatusCode.Conflict, (await Approve(fx, job.Id, new { confirm = true, contentHash = held.ContentHash })).StatusCode);
+        Assert.False(File.Exists(Path.Combine(OutputDir(fx, job.Id), ApprovalGate.PlanName)));
+
+        Assert.Equal(HttpStatusCode.OK, (await Approve(fx, job.Id, new { confirm = true, contentHash = view.ContentHash })).StatusCode);
+        var plan = JsonSerializer.Deserialize<PublishPlan>(File.ReadAllText(Path.Combine(OutputDir(fx, job.Id), ApprovalGate.PlanName)), Json)!;
+        Assert.Equal(["tiktok", "threads"], plan.Platforms);   // the catalogue order, not the request order
+        Assert.Equal("改過的文案", plan.CopySummary);
+        Assert.True(plan.Simulated);
+
+        // once approved, the draft is closed
+        Assert.Equal(HttpStatusCode.Conflict, (await Put(fx, job.Id, ApprovalGate.DraftName, new { platforms = new[] { "instagram" }, suggestedAtUtc = when, copySummary = "太晚了" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_draft_with_no_platform_an_unknown_platform_or_a_past_time_is_refused()
+    {
+        using var fx = Fixture();
+        var job = await Reviewed(fx);
+        await Deliver(fx, job.Id, "publish-bear");
+        var held = await WaitForStatus(fx, job.Id, JobStatus.AwaitingApproval);
+        var path = Path.Combine(OutputDir(fx, job.Id), ApprovalGate.DraftName);
+        var before = File.ReadAllText(path);
+        var future = DateTimeOffset.UtcNow.AddDays(2);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, ApprovalGate.DraftName, new { platforms = Array.Empty<string>(), suggestedAtUtc = future, copySummary = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, ApprovalGate.DraftName, new { platforms = new[] { "facebook" }, suggestedAtUtc = future, copySummary = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, ApprovalGate.DraftName, new { platforms = new[] { "instagram" }, suggestedAtUtc = DateTimeOffset.UtcNow.AddDays(-1), copySummary = "x" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(fx, job.Id, ApprovalGate.DraftName, new { platforms = new[] { "instagram" }, copySummary = "x" })).StatusCode);
+
+        Assert.Equal(before, File.ReadAllText(path));
+        Assert.Equal(held.ContentHash, (await Get(fx, job.Id)).ContentHash);
     }
 
     private static string[] JobFolders(StudioFixture fx)

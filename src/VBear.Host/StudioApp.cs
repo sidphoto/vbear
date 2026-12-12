@@ -118,6 +118,8 @@ public static class StudioApp
         });
         builder.Services.AddSingleton(sp => new ApprovalService(sp.GetRequiredService<JobStore>(), sp.GetRequiredService<IOrchestratorSink>(),
             sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton(sp => new ArtifactEditService(sp.GetRequiredService<JobStore>(), sp.GetRequiredService<IOrchestratorSink>(),
+            sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<IHandoffEvents, HubHandoffEvents>();
         builder.Services.AddSingleton(sp =>
         {
@@ -135,11 +137,14 @@ public static class StudioApp
             var jobs = sp.GetRequiredService<IOptions<JobOptions>>().Value;
             var clock = sp.GetRequiredService<TimeProvider>();
             var delay = TimeSpan.FromMilliseconds(Math.Max(0, jobs.FakeDelayMs));
-            // Every bear's runner is a fake that costs nothing. The editor has its own; the others share a placeholder
-            // until their own fake runners arrive.
-            var runners = new Dictionary<string, IAgentRunner> { [JobRules.BearIdForEditing] = new FakeEditorRunner(delay, clock) };
-            foreach (var role in BearRole.All.Where(r => r.BearId != JobRules.BearIdForEditing))
-                runners[role.BearId] = new FakePassThroughRunner(role.BearId, delay, clock);
+            // Every bear's runner is a fake that costs nothing: nothing here calls an AI, the network or another program.
+            var runners = new Dictionary<string, IAgentRunner>
+            {
+                [JobRules.BearIdForEditing] = new FakeEditorRunner(delay, clock),
+                ["design-bear"] = new FakeDesignRunner(delay, clock),
+                ["publish-bear"] = new FakePublishRunner(delay, clock),
+                ["support-bear"] = new FakeSupportRunner(delay, clock),
+            };
             return new Orchestrator(sp.GetRequiredService<JobStore>(), runners, sp.GetRequiredService<IOrchestratorSink>(),
                 sp.GetRequiredService<SpendGuard>(), clock,
                 jobs.HandoffDelayMs is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : null);

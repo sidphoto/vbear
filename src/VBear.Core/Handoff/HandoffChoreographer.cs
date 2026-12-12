@@ -10,6 +10,13 @@ public interface IHandoffEvents
     Task AcknowledgedAsync(HandoffAcknowledged ack, CancellationToken ct);
 }
 
+/// <summary>A handoff gave up waiting: a bear stayed busy for longer than <see cref="HandoffChoreographer.MaxBusyWait"/>. The message is for people.</summary>
+public sealed class HandoffBusyException(string bearId)
+    : InvalidOperationException($"交接等了超過 {(int)HandoffChoreographer.MaxBusyWait.TotalSeconds} 秒，{bearId} 還在忙，這次交接沒有送出。")
+{
+    public string BearId { get; } = bearId;
+}
+
 /// <summary>
 /// The walk of a handoff, from the sender's desk to the receiver's desk and back. It owns no job logic: the orchestrator
 /// says "depart" when a job reaches the front of its queue and "arrive" when the walk time has passed, and this class
@@ -33,7 +40,7 @@ public sealed class HandoffChoreographer : IAsyncDisposable
     /// <summary>How often a bear that is busy (working) is looked at again.</summary>
     public static readonly TimeSpan BusyPoll = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>The longest a handoff waits for a busy bear; after that it goes on and the receiver may refuse to start.</summary>
+    /// <summary>The longest a handoff waits for a busy bear; after that <see cref="DepartAsync"/> throws <see cref="HandoffBusyException"/> and the job fails.</summary>
     public static readonly TimeSpan MaxBusyWait = TimeSpan.FromSeconds(60);
 
     private sealed record Trip(string SenderDeskId, IReadOnlyList<string> Path, double Length);
@@ -72,7 +79,8 @@ public sealed class HandoffChoreographer : IAsyncDisposable
 
     /// <summary>
     /// Starts the sender's walk. Returns how long it takes, or null if there is nothing to walk (the sender or the
-    /// receiver has no desk or no route between them, or the sender is in a state that cannot walk).
+    /// receiver has no desk or no route between them, or the sender is in a state that cannot walk). Throws
+    /// <see cref="HandoffBusyException"/> when a bear stays busy for longer than <see cref="MaxBusyWait"/>: nobody is moved.
     /// </summary>
     public async Task<TimeSpan?> DepartAsync(string jobId, string fromBearId, string toBearId, CancellationToken ct)
     {
@@ -84,8 +92,8 @@ public sealed class HandoffChoreographer : IAsyncDisposable
             WaypointGraphBuilder.DeskNodeId(fromBearId), WaypointGraphBuilder.DeskNodeId(toBearId));
         if (route is null) return null;
 
-        await WaitUntilFreeAsync(toBearId, ct);
-        await WaitUntilFreeAsync(fromBearId, ct);
+        if (!await WaitUntilFreeAsync(toBearId, ct)) throw new HandoffBusyException(toBearId);
+        if (!await WaitUntilFreeAsync(fromBearId, ct)) throw new HandoffBusyException(fromBearId);
 
         // A bear that was sent off to the coffee machine is called back: its wander is dropped (the behaviour engine
         // sees the state change and forgets its plan).
@@ -178,7 +186,7 @@ public sealed class HandoffChoreographer : IAsyncDisposable
     }
 
     /// <summary>A bear is busy while it is working, in the middle of a handoff walk, or walking home from one.</summary>
-    private async Task WaitUntilFreeAsync(string bearId, CancellationToken ct)
+    private async Task<bool> WaitUntilFreeAsync(string bearId, CancellationToken ct)
     {
         var deadline = _clock.GetUtcNow() + MaxBusyWait;
         while (_clock.GetUtcNow() < deadline)
@@ -191,9 +199,10 @@ public sealed class HandoffChoreographer : IAsyncDisposable
                 continue;
             }
             var state = _roster.Summaries().FirstOrDefault(b => b.Id == bearId)?.State;
-            if (state is not (BearState.Working or BearState.WalkingHandoff)) return;
+            if (state is not (BearState.Working or BearState.WalkingHandoff)) return true;
             await Task.Delay(BusyPoll, _clock, ct);
         }
+        return false;
     }
 
     private async Task CancelWanderAsync(string bearId, CancellationToken ct)

@@ -242,3 +242,54 @@ export interface DevBearStateRequest {
 }
 
 export const assetUrl = (assetId: string) => `/api/studio/assets/${encodeURIComponent(assetId)}`;
+
+// ---- Phase 3 (P3-c): what the design, publish and support bears write. Every one is simulated. ----
+
+export type PublishPlatformId = "instagram" | "youtube" | "tiktok" | "threads";
+
+export interface CarouselCard {
+  title: string;
+  body: string;
+}
+
+/** design-carousel.json */
+export interface DesignCarousel {
+  simulated: boolean;
+  cards: CarouselCard[];
+  note: string;
+}
+
+/** design-copy.json (editable while the design job waits for review). */
+export interface DesignCopy {
+  simulated: boolean;
+  caption: string;
+  hashtags: string[];
+}
+
+/** publish-draft.json (editable while the publish job waits at the approval lock). */
+export interface PublishDraft {
+  simulated: boolean;
+  platforms: string[];
+  suggestedAtUtc: string;
+  copySummary: string;
+}
+
+export interface KeywordRule {
+  keyword: string;
+  scriptId: string;
+}
+
+export interface ReplyScript {
+  id: string;
+  title: string;
+  steps: string[];
+}
+
+/** support-brief.json */
+export interface SupportBrief {
+  simulated: boolean;
+  platforms: string[];
+  rules: KeywordRule[];
+  scripts: ReplyScript[];
+  note: string;
+}

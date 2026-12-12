@@ -158,3 +158,29 @@ If the configured port is busy (`dotnet run` uses 5248 from `launchSettings.json
 3. `HandoffArrivedAsync`: `HandoffAcknowledged` is published (not for the archive), the sender turns to `walkingToAnchor` (`anchorId` = its own desk, the route reversed) and, after the walk home on its own timer, goes `waitingReview` if it still holds finished work and `idle` otherwise. The receiver starts working at once, it does not wait for the sender to be back.
 
 Front end: the bear is drawn from `path` and `stateSince` (`walkAlong`), carries a 📁 while `walkingHandoff`, the sender's desk label reads 「交給圖文熊中」, the receiver jumps and says 「收到！」, the walk home says 「回座位」. A window that connects mid-walk gets `path`, `anchorId` and `stateSince` from the snapshot and draws the bear at the right place.
+
+### Fake runners, text edits and the four workbenches (P3-c)
+
+Every bear now has its own fake runner (`VBear.Agents`). All of them are offline, cost 0 and mark their output `simulated: true`; none calls an AI, a social platform or ffmpeg.
+
+| Bear | Runner | Writes (in the job's `output/`) |
+| --- | --- | --- |
+| editor | `FakeEditorRunner` (unchanged) | `preview.mp4` |
+| design | `FakeDesignRunner` | `design-cover.png` (generated placeholder, captioned 「模擬封面：佔位圖，不是影片的畫面」), `design-carousel.json` (3 cards), `design-copy.json` (caption + hashtags, the file name is only text) |
+| publish | `FakePublishRunner` | `publish-draft.json` (platforms, suggested time, copy summary taken from the design copy when there is one); then stops at `awaitingApproval`. After a human approval the only extra file is `publish-plan.json` |
+| support | `FakeSupportRunner` | `support-brief.json` (keyword rules + reply scripts); the job ends `waitingReview`, and the human 「歸檔」 click archives it |
+
+`FakePassThroughRunner` is no longer registered (a few tests still use it). File names written by a runner are constants or fixed templates; `RunnerFiles` refuses anything that is not a plain file name, so an upload's name can never choose a path.
+
+**`PUT /api/jobs/{id}/artifacts/{name}`** (`ArtifactEditService`): the only way to change a bear's text. Same-origin only (403), body at most 64 KB (413), unreadable or invalid text 400, unknown job 404, wrong state 409 (`design-copy.json` only while the design bear's job is `waitingReview`; `publish-draft.json` only while it is `awaitingApproval`; any other name is refused). It rewrites the file atomically, re-registers its size and sha256 on the job, and answers with the `JobView`, so the **`contentHash` changes with the text** and an approval always covers exactly what was saved. Text rules live in `TextRules` (`VBear.Core/Handoff/BearPackages.cs`) and are mirrored in `workbenches/data.ts` for a quick check before sending; the server has the last word.
+
+Front end, `src/workbenches/` (the editor workbench moved here from `studio/`):
+
+| File | Role |
+| --- | --- |
+| `registry.ts`, `WorkbenchHost.tsx` | which bears have a workbench and its title; the host picks the component by bear id. A click on a bear calls `onOpenWorkbench(bearId)`; file drop stays editor-only |
+| `WorkbenchFrame.tsx`, `DeliverControl.tsx`, `useArtifact.ts` | shared modal frame (Escape, focus), the 「交付下一位」 control (edges from `HandoffGraph`, mirrored in `jobs.ts`), and a small hook that loads one JSON artifact |
+| `EditorWorkbench.tsx`, `DesignWorkbench.tsx`, `PublishWorkbench.tsx`, `SupportWorkbench.tsx` | the four workbenches. Design: cover, cards, editable caption and hashtags (save disabled while unchanged or invalid). Publish: platform checkboxes, schedule time (the viewer's time zone), editable summary, the red 「核准發布（模擬）」 button, and the sentence 「不會真的發出去」. Support: rules list and script preview |
+| `data.ts` | pure transforms (parsers, hashtags, time conversion, dirty/problem checks, `approveGate`), tested by `tests/workbenches.test.ts` |
+
+The approve button is on only when the job is at the lock, has a `contentHash`, and has no unsaved edits. It sends `POST /api/jobs/{id}/approve` with `confirm: true` and that hash; a stale hash gets 409 and the window says so. Everything fake is labelled 「模擬」; the result text is 「已核准（模擬，未實際發布）」, never 「已發布」.

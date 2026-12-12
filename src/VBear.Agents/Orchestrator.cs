@@ -119,7 +119,15 @@ public sealed class Orchestrator(
         if (arrivedFrom is not null)
         {
             // The sender walks to the receiver's desk, for as long as the route takes; then the job is there.
-            var walk = await sink.HandoffDepartedAsync(job, arrivedFrom, owner, ct);
+            TimeSpan? walk;
+            try { walk = await sink.HandoffDepartedAsync(job, arrivedFrom, owner, ct); }
+            catch (HandoffBusyException ex)
+            {
+                // A bear stayed busy for too long: the job does not go on silently; it fails with the reason.
+                OnProblem?.Invoke($"job {jobId}: {ex.Message}", ex);
+                await FailAsync(jobId, ex.Message, ct);
+                return;
+            }
             var wait = walkTimeOverride ?? walk ?? TimeSpan.Zero;
             if (wait > TimeSpan.Zero) await Task.Delay(wait, _clock, ct);
             await sink.HandoffArrivedAsync(job, arrivedFrom, owner, ct);

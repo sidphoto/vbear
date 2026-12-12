@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { EditkinState, JobView } from "./../contracts";
-import { deliverJob, loadEditkin } from "./api";
-import { deliverTargets, editkinButton, jobLabel, latestJob, previewOf } from "./jobs";
+import type { EditkinState, JobView } from "../contracts";
+import { deliverJob, loadEditkin } from "../studio/api";
+import { deliverTargets, editkinButton, jobLabel, latestJob, previewOf } from "../studio/jobs";
+import { WorkbenchFrame } from "./WorkbenchFrame";
 
 interface Props {
   bearId: string;
@@ -27,11 +28,10 @@ const timeText = (iso: string) => {
  * The editor bear's workbench: the newest job, a player for its preview, and the buttons. 「在 Editkin 精修」 stays off
  * unless the P2-a probe says Editkin is ready, and says why. 「交付下一位」 offers the bears the handoff graph allows and asks the server; the server has the last word.
  */
-export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, nameOf, onDelivered, onClose }: Props) {
+export function EditorWorkbench({ bearId, bearName, jobs, onPickFile, feedMessage, nameOf, onDelivered, onClose }: Props) {
   const [editkin, setEditkin] = useState<EditkinState | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [target, setTarget] = useState<string>("");
-  const closeRef = useRef<HTMLButtonElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -43,15 +43,6 @@ export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, nam
       disposed = true;
     };
   }, []);
-
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const job = latestJob(jobs, bearId);
   const preview = previewOf(job);
@@ -70,22 +61,7 @@ export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, nam
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose} data-testid="workbench-backdrop">
-      <div
-        className="modal workbench"
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${bearName}的剪輯工作台`}
-        onClick={(e) => e.stopPropagation()}
-        data-testid="workbench"
-      >
-        <header className="modal-head">
-          <h2>{bearName}的剪輯工作台</h2>
-          <button type="button" ref={closeRef} className="modal-close" onClick={onClose} aria-label="關閉工作台" data-testid="workbench-close">
-            ✕
-          </button>
-        </header>
-
+    <WorkbenchFrame title={`${bearName}的剪輯工作台`} onClose={onClose}>
         {feedMessage && (
           <p className={`banner ${feedMessage.tone === "error" ? "error" : "hint"}`} role={feedMessage.tone === "error" ? "alert" : "status"} data-testid="feed-message">
             {feedMessage.text}
@@ -181,7 +157,6 @@ export function Workbench({ bearId, bearName, jobs, onPickFile, feedMessage, nam
             ))}
           </ul>
         )}
-      </div>
-    </div>
+    </WorkbenchFrame>
   );
 }

@@ -154,3 +154,42 @@ h1 { margin: 0; font-size: 1.35rem; }
 .job-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; opacity: 0.85; }
 .job-history li { display: flex; justify-content: space-between; gap: 10px; }
 .job-history li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* P3-b review suggestion: a bear that is walking is drawn above every bear that stands still, and its bubble is lifted
+   a little so it does not sit on top of the name tag of the bear it passes. */
+.bear.walking, .bear.acknowledging { z-index: 40; }
+.bear.walking .bubble { top: -16%; }
+
+/* P3-c workbenches. Everything fake is marked 「模擬」, and the banner says so on every page. */
+.sim-banner { border: 1px dashed #8a7a3a; }
+.design-grid { display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.design-cover { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.design-cover img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 10px; background: #000; border: 1px solid #3a3850; }
+.design-cover figcaption { font-size: 0.75rem; opacity: 0.75; }
+.design-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.design-copy { display: flex; flex-direction: column; gap: 8px; }
+.design-copy h3, .design-side h3, .support-grid h3 { margin: 0; font-size: 0.95rem; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.card { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 10px; background: #2b2a38; border: 1px solid #3a3850; font-size: 0.85rem; }
+.card strong { font-size: 0.9rem; }
+.field { display: flex; flex-direction: column; gap: 3px; font-size: 0.8rem; }
+.field textarea, .field input { font: inherit; font-size: 0.9rem; color: inherit; background: #1f1e29; border: 1px solid #5a5668; border-radius: 6px; padding: 5px 8px; resize: vertical; }
+.copy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.copy-actions button, .rules button, .publish-form button { font: inherit; background: #2b2a38; color: inherit; border: 1px solid #3a3850; border-radius: 8px; padding: 5px 14px; cursor: pointer; }
+.copy-actions button:hover:not(:disabled), .rules button:hover { background: #36344a; }
+.copy-actions button:disabled, .publish-form button:disabled { opacity: 0.5; cursor: not-allowed; }
+.publish-form { display: flex; flex-direction: column; gap: 12px; }
+.publish-form fieldset { border: 1px solid #3a3850; border-radius: 10px; margin: 0; padding: 8px 12px; }
+.publish-form legend { font-size: 0.8rem; padding: 0 6px; opacity: 0.8; }
+.platforms { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+button.danger, .publish-form button.danger { background: #b3261e; border-color: #ff8a8a; color: #fff; font-weight: 700; }
+button.danger:hover:not(:disabled), .publish-form button.danger:hover:not(:disabled) { background: #cf3027; }
+.support-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+.rules { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rules button { width: 100%; text-align: left; }
+.rules button.on { background: #3b3a58; border-color: #8ec5ff; }
+.script { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: #2b2a38; border: 1px solid #3a3850; font-size: 0.88rem; }
+.script ol { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 4px; }
+.reason.bad { color: #ff9a9a; }
+@media (max-width: 720px) { .design-grid, .support-grid { grid-template-columns: minmax(0, 1fr); } .cards { grid-template-columns: minmax(0, 1fr); } }

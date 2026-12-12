@@ -169,6 +169,27 @@ public class HandoffChoreographerTests
     }
 
     [Fact]
+    public async Task A_receiver_that_stays_busy_for_a_minute_ends_the_wait_with_a_busy_error_and_nobody_moves()
+    {
+        await using var rig = new Rig().Reviewing("editor-bear");
+        rig.Roster.Transition("design-bear", BearState.Working);
+
+        var departing = rig.Walk.DepartAsync("job-aaaaaaaaaaaa", "editor-bear", "design-bear", CancellationToken.None);
+        for (var waited = TimeSpan.Zero; waited < HandoffChoreographer.MaxBusyWait && !departing.IsCompleted; waited += HandoffChoreographer.BusyPoll)
+        {
+            await rig.Clock.WaitForTimersAsync();
+            rig.Clock.Advance(HandoffChoreographer.BusyPoll);
+        }
+
+        var ex = await Assert.ThrowsAsync<HandoffBusyException>(() => departing);
+        Assert.Equal("design-bear", ex.BearId);
+        Assert.Contains("60 秒", ex.Message);
+        Assert.Equal(BearState.WaitingReview, rig.Bear("editor-bear").State);
+        Assert.Equal(BearState.Working, rig.Bear("design-bear").State);
+        Assert.Empty(rig.Events.Changes);
+    }
+
+    [Fact]
     public async Task A_receiver_that_is_still_walking_home_from_an_earlier_handoff_is_waited_for()
     {
         // design hands to publish, and while it walks home a job for design arrives from the editor.
