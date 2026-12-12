@@ -66,6 +66,23 @@
 - 整窗截圖（docs/evidence/，Photino 視窗，暫存 VBEAR2_HOME）：p1d-normal.png（HUD 三格未知、自製咖啡機在場）、p1d-walk-1-start.png／p1d-walk-2-midway.png／p1d-walk-3-arrived.png（圖文熊走去「自製咖啡機」三個畫格，重開 App 後拍）。範例圖 p1d-sample-coffee-machine.png（Python 自繪的 256×256 PNG）。編輯模式（含上傳表單、物件標籤）p1d-edit-browser.png 是**瀏覽器整頁**截圖，不是 Photino 視窗：背景自動化被另一條工作占用，沒辦法點視窗內的「編輯佈局」。
 - 誠實註記：(1) 檔案選擇器無法在 Photino 自動化，上傳用 curl（REST）驗證，瀏覽器表單只驗了拒收 SVG 的訊息；(2) REST 的 bears 快照沒有 path，中途連線的視窗會先把小熊畫在座位，下個事件才修正；(3) 閒置站位與坐下公式差 0.5 格；(4) 小熊圖不翻面（衣服號碼是圖的一部分，翻了會變鏡像字），只做上下晃動；(5) 自訂物件圖沒有文字標籤（內建圖的標籤是圖內的字），名稱只在編輯模式標籤顯示。
 
+### 2026-12-12 首次 push 前的歷史去個資（董事長以卡片核准，只推 `v2-csharp-studio` 一次）
+- 原因：docs/INVENTORY-P0.md 第 13～15 行含本機絕對路徑（家目錄下的帳號名），推上公開倉庫前改成 `~/` 開頭：`~/.local/bin/node`、`~/.local/bin/npm`、`~/.hermes/node/bin/pnpm`。其他內容一律不變。
+- 做法：從根 commit 起用 `git filter-branch --index-filter` 只改這個檔案的這三行；改寫前後 tree 比對（`git diff backup/pre-scrub-20261212 HEAD --stat`）只有這個檔案、3 行。
+- 備份：本機分支 `backup/pre-scrub-20261212`（指向改寫前的 HEAD `4a21fe6`），不推、不刪。filter-branch 另留下本機 `refs/original/refs/heads/v2-csharp-studio`，同樣不推。
+- 新舊 commit 對照（舊 → 新）：
+
+| 舊 hash | 新 hash | 訊息 |
+| --- | --- | --- |
+| `74e3c1b` | `ab6c50b` | feat: VBear 2.0 Phase 0 skeleton (Photino.NET + SignalR + React 19), l |
+| `ea30f74` | `63cc71c` | docs(state): record chairman decisions of 2026-12-09 |
+| `cb35341` | `8d935ba` | fix(host): fall back to a free loopback port when 5248 is busy |
+| `1e084ca` | `31ee7dc` | docs(state): mark P1-a reviewed, add 2026-12-12 plan |
+| `c3c2693` | `045863f` | feat(studio): core contracts, layout store, bears state machine, REST  |
+| `9bc8c03` | `af66043` | feat(tools): chroma-key asset tool with whole-image RGB distance keyin |
+| `8ef5315` | `643cea9` | feat(studio): office canvas, drag-to-place layout editing, bear state  |
+| `4a21fe6` | `023aec3` | feat(studio): waypoint graph, idle bear behaviour, custom image upload |
+
 ### 2026-12-12 董事長指示：架構先做、趕工；程式與美術分兩條線並行
 - 程式線不等小黑熊圖：角色先用佔位圖（B01–B08 同檔名、透明底 PNG），真圖去背後直接替換。
 - 美術線（CEO 馬斯克安排、YT 專案負責人在 Flow 生圖）：B01、B03、B06、B07、B08 第一輪通過；B05 換較佳候選；B04 重生中；底色藍幕 #0047BB，畫風照 B02-c2；B02（綠底）要不要重生等去背試驗結果。素材在 assets/studio/builtin/raw/，尚未 commit，程式線不動 assets/ 既有檔案。
