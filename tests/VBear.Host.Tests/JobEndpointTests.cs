@@ -310,10 +310,10 @@ public class JobEndpointTests
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
 
         var done = await WaitForStatus(fx, job.Id, JobStatus.WaitingReview);
-        await Eventually(async () => (await Get(fx, job.Id)).BearId == "design-bear" && (await Get(fx, job.Id)).Artifacts.Count == 3);
+        await Eventually(async () => (await Get(fx, job.Id)).BearId == "design-bear" && (await Get(fx, job.Id)).Artifacts.Count == 4);
         done = await Get(fx, job.Id);
         Assert.Equal(("design-bear", "design"), (done.BearId, done.Stage));
-        Assert.Equal(["design-carousel.json", "design-copy.json", "design-cover.png"], done.Artifacts.Select(a => a.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["design-carousel.json", "design-copy.json", "design-cover.json", "design-cover.png"], done.Artifacts.Select(a => a.Name).Order(StringComparer.Ordinal));
         var inherited = Assert.Single(done.Inherited);
         Assert.Equal(("editor-bear", "preview.mp4"), (inherited.FromBearId, inherited.Name));
         var entry = Assert.Single(done.History);
@@ -626,7 +626,7 @@ public class JobEndpointTests
     {
         var job = await Reviewed(fx);
         Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, job.Id, "design-bear")).StatusCode);
-        await Eventually(async () => (await Get(fx, job.Id)) is { BearId: "design-bear", Status: JobStatus.WaitingReview } j && j.Artifacts.Count == 3);
+        await Eventually(async () => (await Get(fx, job.Id)) is { BearId: "design-bear", Status: JobStatus.WaitingReview } j && j.Artifacts.Count == 4);
         return await Get(fx, job.Id);
     }
 
@@ -651,7 +651,7 @@ public class JobEndpointTests
         Assert.NotEqual(oldHash.Bytes, newArtifact.Bytes);
         Assert.Equal(JobStatus.WaitingReview, view.Status);
         // the other two files are untouched
-        Assert.Equal(3, view.Artifacts.Count);
+        Assert.Equal(4, view.Artifacts.Count);
         Assert.Equal(new FileInfo(Path.Combine(OutputDir(fx, before.Id), FakeDesignRunner.CopyName)).Length, newArtifact.Bytes);
     }
 

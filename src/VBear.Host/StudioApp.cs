@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Options;
 using VBear.Agents;
+using VBear.Agents.Cover;
 using VBear.Core;
 using VBear.Core.Bears;
 using VBear.Core.Handoff;
@@ -102,6 +103,7 @@ public static class StudioApp
         // them with the runner for the bear. P2-b registers only the fake editor; the real one replaces it later.
         builder.Services.Configure<JobOptions>(builder.Configuration.GetSection("Studio:Jobs"));
         builder.Services.Configure<GuardOptions>(builder.Configuration.GetSection("Studio:Guard"));
+        builder.Services.Configure<CoverOptions>(builder.Configuration.GetSection("Studio:Cover"));
         builder.Services.AddSingleton(sp =>
         {
             var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("VBear.Jobs");
@@ -138,11 +140,17 @@ public static class StudioApp
             var jobs = sp.GetRequiredService<IOptions<JobOptions>>().Value;
             var clock = sp.GetRequiredService<TimeProvider>();
             var delay = TimeSpan.FromMilliseconds(Math.Max(0, jobs.FakeDelayMs));
-            // Every bear's runner is a fake that costs nothing: nothing here calls an AI, the network or another program.
+            // Every bear's runner is a fake that costs nothing: nothing here calls an AI or the network. The one outside program
+            // is a local ffmpeg that the design bear may run for a cover frame (found, never installed; see CoverOptions).
+            var cover = sp.GetRequiredService<IOptions<CoverOptions>>().Value;
+            ICoverFrameSource frames = cover.Enabled
+                ? new FfmpegCoverFrameSource(FfmpegLocator.ForThisMachine(cover.FfmpegPath),
+                    TimeSpan.FromMilliseconds(Math.Clamp(cover.TimeoutMs, 1000, 120_000)), Math.Clamp(cover.MaxOutputBytes, 64 * 1024, 64L * 1024 * 1024))
+                : new NoCoverFrameSource("已用設定停用從影片取影格，用佔位圖。");
             var runners = new Dictionary<string, IAgentRunner>
             {
                 [JobRules.BearIdForEditing] = new FakeEditorRunner(delay, clock),
-                ["design-bear"] = new FakeDesignRunner(delay, clock),
+                ["design-bear"] = new FakeDesignRunner(delay, clock, frames),
                 ["publish-bear"] = new FakePublishRunner(delay, clock),
                 ["support-bear"] = new FakeSupportRunner(delay, clock),
             };

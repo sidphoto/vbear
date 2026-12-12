@@ -136,7 +136,7 @@ public class EndToEndTests
         // 2. editor → design: three simulated files, and the caption can be fine-tuned before it moves on
         Assert.Equal(HttpStatusCode.Accepted, (await Deliver(fx, created.Id, "design-bear")).StatusCode);
         var designed = await WaitFor(fx, created.Id, j => j is { BearId: "design-bear", Status: JobStatus.WaitingReview }, "design");
-        Assert.Equal(["design-carousel.json", "design-copy.json", "design-cover.png"], designed.Artifacts.Select(a => a.Name).Order());
+        Assert.Equal(["design-carousel.json", "design-copy.json", "design-cover.json", "design-cover.png"], designed.Artifacts.Select(a => a.Name).Order());
         var put = await fx.Client.PutAsJsonAsync($"/api/jobs/{created.Id}/artifacts/{FakeDesignRunner.CopyName}",
             new { caption = "端對端測試的文案", hashtags = new[] { "小黑熊" } });
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);

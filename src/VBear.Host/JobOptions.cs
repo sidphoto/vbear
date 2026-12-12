@@ -36,3 +36,19 @@ public sealed class GuardOptions
     /// </summary>
     public decimal? DailySpendCap { get; set; }
 }
+
+/// <summary>Settings under <c>Studio:Cover</c>: where the design bear gets its cover picture from.</summary>
+public sealed class CoverOptions
+{
+    /// <summary>False means the cover is always the placeholder and ffmpeg is never run. Tests set this to false.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Full path of an ffmpeg that is already installed. Not set: look on PATH, then in the usual places. Nothing is ever installed or downloaded.</summary>
+    public string? FfmpegPath { get; set; }
+
+    /// <summary>How long ffmpeg may take for the frame before it is stopped and the placeholder is used.</summary>
+    public int TimeoutMs { get; set; } = 20_000;
+
+    /// <summary>Biggest picture accepted from ffmpeg, in bytes. A bigger one is refused and the placeholder is used.</summary>
+    public long MaxOutputBytes { get; set; } = 8L * 1024 * 1024;
+}

@@ -482,7 +482,7 @@ public sealed class OrchestratorTests : IDisposable
         await orch.ProcessAsync(job.Id, CancellationToken.None, "editor-bear");
         var done = store.Get(job.Id)!;
         Assert.Equal(JobStatus.WaitingReview, done.Status);
-        Assert.Equal(["design-cover.png", "design-carousel.json", "design-copy.json"], done.Artifacts.Select(a => a.Name));
+        Assert.Equal(["design-cover.png", "design-carousel.json", "design-copy.json", "design-cover.json"], done.Artifacts.Select(a => a.Name));
         Assert.Equal(
             ["handoff:editor-bear>design-bear", "job:Queued", "depart:editor-bear>design-bear", "arrived:editor-bear>design-bear", "start:design-bear:True", "job:Running", "finish:design-bear:True", "job:WaitingReview"],
             _sink.Log);

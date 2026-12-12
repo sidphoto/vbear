@@ -167,7 +167,7 @@ Every bear now has its own fake runner (`VBear.Agents`). All of them are offline
 | Bear | Runner | Writes (in the job's `output/`) |
 | --- | --- | --- |
 | editor | `FakeEditorRunner` (unchanged) | `preview.mp4` |
-| design | `FakeDesignRunner` | `design-cover.png` (generated placeholder, captioned 「模擬封面：佔位圖，不是影片的畫面」), `design-carousel.json` (3 cards), `design-copy.json` (caption + hashtags, the file name is only text) |
+| design | `FakeDesignRunner` | `design-cover.png` (a real frame of the video when a local ffmpeg can take one, otherwise the generated placeholder captioned 「模擬封面：佔位圖，不是影片的畫面」), `design-carousel.json` (3 cards), `design-copy.json` (caption + hashtags, the file name is only text), `design-cover.json` (where the cover came from, P4-c) |
 | publish | `FakePublishRunner` | `publish-draft.json` (platforms, suggested time, copy summary taken from the design copy when there is one); then stops at `awaitingApproval`. After a human approval the only extra file is `publish-plan.json` |
 | support | `FakeSupportRunner` | `support-brief.json` (keyword rules + reply scripts); the job ends `waitingReview`, and the human 「歸檔」 click archives it |
 
@@ -262,3 +262,15 @@ Known limits (P4-a): a retry does not replay the handoff walk; a Working sender 
 - Front end: `PublishWorkbench` shows 「收回核准」 (`canRevoke`) with an inline confirm; `isRevoked(job)` (awaitingApproval and the last approved/revoked log kind is revoked) drives the label 「已收回，尚未重新核准」 and the notice; revoked plan files are listed under 「作廢的核准紀錄（保留不刪）」.
 
 Known limits (P4-b): only an approved job still held by the publish bear can be revoked; the revoked record stays in the artifact list and is inherited as a file by later bears; a revoke always changes the hash because of that record.
+
+### Cover from a real video frame (P4-c)
+
+The design bear's cover is a frame of the uploaded video when this machine already has `ffmpeg`, and the generated placeholder otherwise. Nothing is installed, downloaded or bundled; `VBear.Agents/Cover/` only *looks*.
+
+- `FfmpegLocator`: the configured `Studio:Cover:FfmpegPath` wins (a wrong one is reported, not replaced); otherwise `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, taking the first regular file that is executable. `ICoverFrameSource.ExtractAsync(input, outputDirectory, outputName)` answers a `CoverFrameResult(Ok, FfmpegVersion, AtSeconds, Reason)`; `NoCoverFrameSource(reason)` is the switched-off form.
+- `FfmpegCoverFrameSource` is the **only** place in `VBear.Agents` that starts a program (a test checks that). It refuses unless the input is an absolute, real (not linked) file, the output name is a plain `*.png` and the output folder exists; runs `ffmpeg -version` (the first line must start with `ffmpeg version`, and is recorded); then `ffmpeg -hide_banner -nostdin -loglevel error -protocol_whitelist file -ss <1.0|0.0> -i <input> -frames:v 1 -vf scale=… -fs <max> -update 1 -y <output>/design-cover.partial.png` through `ArgumentList` (no shell). It stops at `Studio:Cover:TimeoutMs` (kills the process tree), reads stdout/stderr only up to a small cap, and accepts the partial file only if it is within `Studio:Cover:MaxOutputBytes` and starts with the PNG signature; then renames it to `design-cover.png`. Every failure deletes the partial file and returns a zh-TW reason.
+- `FakeDesignRunner` falls back to `PlaceholderPng.Cover()` on any failure and writes `design-cover.json` = `DesignCoverInfo { frameSource: "ffmpeg"|"placeholder", ffmpegVersion, atSeconds, reason }` as its fourth artifact.
+- Settings (`CoverOptions`): `Studio:Cover:Enabled` (default true), `FfmpegPath`, `TimeoutMs` (default 20000, clamped 1–120 s), `MaxOutputBytes` (default 8 MB, clamped 64 KB–64 MB). The test fixture sets `Enabled=false`, so tests never depend on the machine's ffmpeg (the ffmpeg tests use fake shell scripts in a temp folder).
+- Front end: `parseCoverInfo` and `coverCaption` (`workbenches/data.ts`). Only a recorded `ffmpeg` source may say the picture is the video's; a placeholder keeps 「不是影片的畫面」 and shows its reason; a job with no (or unreadable) `design-cover.json` shows 「來源未知」. The workbench shows the source chip, the caption and the ffmpeg version or the reason.
+
+Known limits (P4-c): detection only (no ffmpeg = placeholder forever); one frame at 1 s (0 s for very short clips), scaled to at most 720 px wide; one ffmpeg start per design job; Windows search paths are untested; the process-tree kill was not tested with grandchildren.

@@ -283,4 +283,29 @@ public class RevokeApprovalTests
         Assert.Contains(after.Artifacts, a => ApprovalGate.IsRevokedPlan(a.Name));
         Assert.Equal(HttpStatusCode.OK, (await Approve(second, after)).StatusCode);
     }
+
+    [Fact]
+    public async Task A_plan_whose_hash_was_never_recorded_cannot_be_revoked_it_fails_closed()
+    {
+        var home = StudioFixture.NewTemp("revoke-nohash");
+        string id, assets;
+        using (var first = Fixture(home))
+        {
+            assets = first.AssetsRoot;
+            id = (await Approved(first)).Id;
+        }
+        // simulate a job file that lost the plan's recorded hash
+        var jobFile = Path.Combine(home, "jobs", id, "job.json");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(jobFile))!;
+        foreach (var a in node["artifacts"]!.AsArray().Where(a => (string?)a!["name"] == ApprovalGate.PlanName))
+            a!.AsObject().Remove("sha256");
+        File.WriteAllText(jobFile, node.ToJsonString());
+
+        using var second = Fixture(home, assets);
+        await Task.Delay(150);
+        var plan = Path.Combine(OutputDir(second, id), ApprovalGate.PlanName);
+        Assert.Equal(HttpStatusCode.Conflict, (await Revoke(second, id)).StatusCode);
+        Assert.True(File.Exists(plan));
+        Assert.Equal(JobStatus.WaitingReview, (await Get(second, id)).Status);
+    }
 }

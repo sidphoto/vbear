@@ -19,6 +19,23 @@ public sealed record CarouselCard(string Title, string Body);
 /// <summary>What the design bear made for a carousel: three cards of text. <see cref="Simulated"/> is always true in Phase 3.</summary>
 public sealed record DesignCarousel(bool Simulated, IReadOnlyList<CarouselCard> Cards, string Note);
 
+/// <summary>Where the cover picture of a design job came from (design-cover.json).</summary>
+public static class CoverFrameSources
+{
+    /// <summary>A real frame of the uploaded video, taken by a local ffmpeg.</summary>
+    public const string Ffmpeg = "ffmpeg";
+
+    /// <summary>The generated stand-in picture; never a frame of the video.</summary>
+    public const string Placeholder = "placeholder";
+}
+
+/// <summary>
+/// The record next to the cover picture. <see cref="FrameSource"/> is <c>ffmpeg</c> or <c>placeholder</c>;
+/// <see cref="FfmpegVersion"/> (first line of <c>ffmpeg -version</c>) and <see cref="AtSeconds"/> are set only for a real frame;
+/// <see cref="Reason"/> says, in zh-TW, why the stand-in was used and is null for a real frame.
+/// </summary>
+public sealed record DesignCoverInfo(string FrameSource, string? FfmpegVersion, double? AtSeconds, string? Reason);
+
 /// <summary>The caption and hashtags the design bear drafted. A person may edit it before handing it on.</summary>
 public sealed record DesignCopy(bool Simulated, string Caption, IReadOnlyList<string> Hashtags);
 

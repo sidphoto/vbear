@@ -97,7 +97,7 @@ public sealed class ApprovalService(JobStore store, IOrchestratorSink sink, Time
                 var plan = store.ResolveArtifact(job.Id, ApprovalGate.PlanName);
                 var registeredPlan = job.Artifacts.FirstOrDefault(a => a.Name == ApprovalGate.PlanName);
                 if (plan is null || registeredPlan is null
-                    || (registeredPlan.Sha256 is not null && Orchestrator.Sha256Of(plan.Path, plan.Bytes) != registeredPlan.Sha256))
+                    || registeredPlan.Sha256 is null || Orchestrator.Sha256Of(plan.Path, plan.Bytes) != registeredPlan.Sha256)
                 {
                     outcome = RevokeOutcome.FileNotTrusted;
                     return job;

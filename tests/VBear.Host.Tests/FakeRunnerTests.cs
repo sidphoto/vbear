@@ -59,7 +59,7 @@ public sealed class FakeRunnerTests : IDisposable
 
         var produced = await runner.RunAsync(request, CancellationToken.None);
 
-        Assert.Equal(["design-cover.png", "design-carousel.json", "design-copy.json"], produced.Select(p => p.Name));
+        Assert.Equal(["design-cover.png", "design-carousel.json", "design-copy.json", "design-cover.json"], produced.Select(p => p.Name));
         Assert.Equal(produced.Select(p => p.Name).Order(StringComparer.Ordinal), Directory.GetFiles(request.OutputDirectory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
 
         var png = File.ReadAllBytes(Path.Combine(request.OutputDirectory, FakeDesignRunner.CoverName));
@@ -95,7 +95,7 @@ public sealed class FakeRunnerTests : IDisposable
         // everything new sits in this job's output folder under one of the three fixed names
         var outputRelative = Path.GetRelativePath(_home, request.OutputDirectory);
         Assert.All(created, p => Assert.StartsWith(outputRelative + Path.DirectorySeparatorChar, p));
-        Assert.Equal(["design-carousel.json", "design-copy.json", "design-cover.png"], created.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(["design-carousel.json", "design-copy.json", "design-cover.json", "design-cover.png"], created.Select(Path.GetFileName).Order(StringComparer.Ordinal));
         Assert.DoesNotContain(Directory.GetFiles(_home, "evil*", SearchOption.AllDirectories), _ => true);
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(jobDir)!, "evil.mp4")));
     }
@@ -117,7 +117,7 @@ public sealed class FakeRunnerTests : IDisposable
         await _clock.WaitForTimersAsync();
         Assert.False(run.IsCompleted);
         _clock.Advance(TimeSpan.FromSeconds(30));
-        Assert.Equal(3, (await run).Count);
+        Assert.Equal(4, (await run).Count);
     }
 
     // ---- publish ----
@@ -215,9 +215,25 @@ public sealed class FakeRunnerTests : IDisposable
         foreach (var type in new[] { typeof(FakeDesignRunner), typeof(FakePublishRunner), typeof(FakeSupportRunner), typeof(PlaceholderPng), typeof(ArtifactEditService) })
         {
             var source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "VBear.Agents", type.Name + ".cs"));
-            foreach (var banned in new[] { "System.Net", "HttpClient", "Process.Start", "System.Diagnostics.Process", "Socket", "ffmpeg" })
-                Assert.DoesNotContain(banned, source.Replace("(not even ffmpeg)", "").Replace("no ffmpeg", ""), StringComparison.Ordinal);
+            // The design runner only talks to ffmpeg through ICoverFrameSource (it is named in its comments), so "ffmpeg" is allowed there.
+            var banned = type == typeof(FakeDesignRunner)
+                ? new[] { "System.Net", "HttpClient", "Process.Start", "System.Diagnostics.Process", "ProcessStartInfo", "Socket" }
+                : new[] { "System.Net", "HttpClient", "Process.Start", "System.Diagnostics.Process", "ProcessStartInfo", "Socket", "ffmpeg" };
+            foreach (var word in banned)
+                Assert.DoesNotContain(word, source.Replace("(not even ffmpeg)", "").Replace("no ffmpeg", ""), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void The_only_place_in_the_agents_project_that_starts_a_program_is_the_ffmpeg_cover_source()
+    {
+        var root = Path.Combine(RepoRoot(), "src", "VBear.Agents");
+        var starters = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(f => File.ReadAllText(f).Contains("ProcessStartInfo", StringComparison.Ordinal) || File.ReadAllText(f).Contains("Process.Start", StringComparison.Ordinal))
+            .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
+            .ToList();
+        Assert.Equal(["Cover/FfmpegCoverFrameSource.cs"], starters);
     }
 
     private static string RepoRoot()

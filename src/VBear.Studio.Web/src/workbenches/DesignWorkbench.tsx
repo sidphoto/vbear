@@ -5,7 +5,7 @@ import { isStopped, jobLabel, latestJob } from "../studio/jobs";
 import { DeliverControl } from "./DeliverControl";
 import { StoppedJob } from "./StoppedJob";
 import { WorkbenchFrame } from "./WorkbenchFrame";
-import { copyDirty, copyProblem, findArtifact, hashtagsFromText, hashtagsToText, parseCarousel, parseCopy, SIMULATION_NOTICE } from "./data.ts";
+import { copyDirty, copyProblem, findArtifact, hashtagsFromText, hashtagsToText, parseCarousel, parseCopy, parseCoverInfo, coverCaption, SIMULATION_NOTICE } from "./data.ts";
 import { useArtifactJson } from "./useArtifact";
 
 interface Props {
@@ -20,7 +20,7 @@ interface Props {
 }
 
 /**
- * The design bear's workbench: a placeholder cover, three carousel cards and the caption, which can be fine-tuned while the
+ * The design bear's workbench: a cover (a real video frame when a local ffmpeg can take one, a placeholder otherwise), three carousel cards and the caption, which can be fine-tuned while the
  * job waits for review. Everything here is the fake runner's output and says so.
  */
 export function DesignWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, onDelivered, onClose }: Props) {
@@ -29,6 +29,8 @@ export function DesignWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, onD
   const cover = findArtifact(job, "design-cover.png");
   const carousel = useArtifactJson(job, "design-carousel.json", parseCarousel);
   const copy = useArtifactJson(job, "design-copy.json", parseCopy);
+  const coverInfo = useArtifactJson(job, "design-cover.json", parseCoverInfo);
+  const coverSaid = coverCaption(coverInfo.state === "ready" ? coverInfo.value : null);
   const saved = copy.state === "ready" ? copy.value : null;
 
   const [caption, setCaption] = useState("");
@@ -77,8 +79,12 @@ export function DesignWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, onD
           ) : (
             <div className="design-grid">
               <figure className="design-cover" data-testid="design-cover">
-                {cover ? <img src={cover.url} alt="模擬封面（佔位圖）" /> : <p className="job-empty">讀不到封面。</p>}
-                <figcaption>模擬封面：佔位圖，不是影片的畫面</figcaption>
+                {cover ? <img src={cover.url} alt={coverSaid.alt} /> : <p className="job-empty">讀不到封面。</p>}
+                <figcaption data-testid="cover-caption">
+                  <span className={`cover-source tone-${coverSaid.tone}`} data-testid="cover-source" data-source={coverSaid.tone}>{coverSaid.label}</span>
+                  {coverInfo.state === "loading" ? "讀取封面來源中…" : coverSaid.text}
+                  {coverSaid.detail && <small className="cover-detail" data-testid="cover-detail">{coverSaid.detail}</small>}
+                </figcaption>
               </figure>
               <div className="design-side">
                 <h3>輪播圖卡（模擬）</h3>

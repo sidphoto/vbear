@@ -2,6 +2,7 @@
 import type {
   DesignCarousel,
   DesignCopy,
+  DesignCoverInfo,
   InheritedArtifact,
   JobArtifact,
   JobView,
@@ -41,6 +42,52 @@ export function parseCarousel(raw: unknown): DesignCarousel | null {
 export function parseCopy(raw: unknown): DesignCopy | null {
   if (!isRecord(raw) || typeof raw.caption !== "string" || !isStringList(raw.hashtags)) return null;
   return { simulated: raw.simulated === true, caption: raw.caption, hashtags: raw.hashtags };
+}
+
+/** design-cover.json. An unknown source name is 「讀不到」, never guessed to be a real frame. */
+export function parseCoverInfo(raw: unknown): DesignCoverInfo | null {
+  if (!isRecord(raw) || (raw.frameSource !== "ffmpeg" && raw.frameSource !== "placeholder")) return null;
+  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
+  return {
+    frameSource: raw.frameSource,
+    ffmpegVersion: text(raw.ffmpegVersion),
+    atSeconds: typeof raw.atSeconds === "number" && Number.isFinite(raw.atSeconds) ? raw.atSeconds : null,
+    reason: text(raw.reason),
+  };
+}
+
+export interface CoverCaption {
+  tone: "real" | "placeholder" | "unknown";
+  /** The short source label shown as a chip. */
+  label: string;
+  /** The caption under the picture. Only a recorded ffmpeg frame may say it is the video's picture. */
+  text: string;
+  alt: string;
+  /** Version or reason, when there is one. */
+  detail: string | null;
+}
+
+/** What to say about the cover. `null` means the job has no record of where the cover came from (an older job, or an unreadable file). */
+export function coverCaption(info: DesignCoverInfo | null): CoverCaption {
+  if (info === null)
+    return { tone: "unknown", label: "來源未知", text: "封面：沒有記錄來源，不確定是不是影片的畫面", alt: "封面（來源未知）", detail: null };
+  if (info.frameSource === "ffmpeg") {
+    const at = info.atSeconds === null ? "" : `第 ${Number.isInteger(info.atSeconds) ? info.atSeconds : info.atSeconds.toFixed(1)} 秒`;
+    return {
+      tone: "real",
+      label: "影片畫面（ffmpeg）",
+      text: `封面：影片${at}的真實畫面，用本機 ffmpeg 取出`,
+      alt: `封面（影片${at}的畫面）`,
+      detail: info.ffmpegVersion,
+    };
+  }
+  return {
+    tone: "placeholder",
+    label: "佔位圖",
+    text: "模擬封面：佔位圖，不是影片的畫面",
+    alt: "模擬封面（佔位圖）",
+    detail: info.reason ?? "沒有記錄原因",
+  };
 }
 
 export function parseDraft(raw: unknown): PublishDraft | null {

@@ -280,6 +280,14 @@ export interface DesignCopy {
   hashtags: string[];
 }
 
+/** design-cover.json: where the cover picture came from. `placeholder` always comes with a reason. */
+export interface DesignCoverInfo {
+  frameSource: "ffmpeg" | "placeholder";
+  ffmpegVersion: string | null;
+  atSeconds: number | null;
+  reason: string | null;
+}
+
 /** publish-draft.json (editable while the publish job waits at the approval lock). */
 export interface PublishDraft {
   simulated: boolean;

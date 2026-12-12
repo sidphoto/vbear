@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   PLATFORMS, approveGate, artifactKey, copyDirty, copyProblem, draftBody, draftDirty, draftProblem, findArtifact,
-  formOfDraft, fromLocalInput, hashtagsFromText, hashtagsToText, parseBrief, parseCarousel, parseCopy, parseDraft,
+  formOfDraft, fromLocalInput, hashtagsFromText, hashtagsToText, parseBrief, parseCarousel, parseCopy, parseCoverInfo, coverCaption, parseDraft,
   platformLabel, scriptFor, toLocalInput, togglePlatform,
 } from "../src/workbenches/data.ts";
 import { hasWorkbench, workbenchTitle } from "../src/workbenches/registry.ts";
@@ -174,4 +174,36 @@ test("a bear walking to a desk says 「回座位」; walking to the coffee machi
   assert.equal(stateLabelFor({ state: "walkingToAnchor", anchorId: null }, isDesk), "前往休息點");
   assert.equal(stateLabelFor({ state: "working", anchorId: null }, isDesk), "工作中");
   assert.equal(stateLabelFor({ state: "walkingHandoff", anchorId: "ws-editor-bear" }, isDesk), "交接中");
+});
+
+test("design-cover.json: only a recorded ffmpeg frame may be called the video's picture", () => {
+  const real = parseCoverInfo({ frameSource: "ffmpeg", ffmpegVersion: "ffmpeg version 8.1.2", atSeconds: 1 });
+  assert.deepEqual(real, { frameSource: "ffmpeg", ffmpegVersion: "ffmpeg version 8.1.2", atSeconds: 1, reason: null });
+  const said = coverCaption(real);
+  assert.equal(said.tone, "real");
+  assert.match(said.text, /真實畫面/);
+  assert.doesNotMatch(said.text, /不是影片的畫面/);
+  assert.equal(said.detail, "ffmpeg version 8.1.2");
+  assert.match(said.alt, /第 1 秒/);
+
+  const holder = coverCaption(parseCoverInfo({ frameSource: "placeholder", reason: "找不到 ffmpeg" }));
+  assert.equal(holder.tone, "placeholder");
+  assert.match(holder.text, /不是影片的畫面/);
+  assert.equal(holder.detail, "找不到 ffmpeg");
+  assert.equal(coverCaption(parseCoverInfo({ frameSource: "placeholder" })).detail, "沒有記錄原因");
+
+  const unknown = coverCaption(null);
+  assert.equal(unknown.tone, "unknown");
+  assert.doesNotMatch(unknown.text, /真實畫面/);
+  assert.equal(unknown.label, "來源未知");
+});
+
+test("design-cover.json that does not look right is unreadable, not a guess", () => {
+  assert.equal(parseCoverInfo(null), null);
+  assert.equal(parseCoverInfo([]), null);
+  assert.equal(parseCoverInfo({}), null);
+  assert.equal(parseCoverInfo({ frameSource: "camera" }), null);
+  assert.deepEqual(parseCoverInfo({ frameSource: "ffmpeg", atSeconds: "1", ffmpegVersion: 3, reason: "  " }),
+    { frameSource: "ffmpeg", ffmpegVersion: null, atSeconds: null, reason: null });
+  assert.equal(coverCaption(parseCoverInfo({ frameSource: "ffmpeg", atSeconds: 0.5 })).alt, "封面（影片第 0.5 秒的畫面）");
 });
