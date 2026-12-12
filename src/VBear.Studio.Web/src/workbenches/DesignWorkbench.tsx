@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { JobView } from "../contracts";
 import { saveArtifact } from "../studio/api";
-import { jobLabel, latestJob } from "../studio/jobs";
+import { isStopped, jobLabel, latestJob } from "../studio/jobs";
 import { DeliverControl } from "./DeliverControl";
+import { StoppedJob } from "./StoppedJob";
 import { WorkbenchFrame } from "./WorkbenchFrame";
 import { copyDirty, copyProblem, findArtifact, hashtagsFromText, hashtagsToText, parseCarousel, parseCopy, SIMULATION_NOTICE } from "./data.ts";
 import { useArtifactJson } from "./useArtifact";
@@ -69,8 +70,8 @@ export function DesignWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, onD
             <strong className="job-name" title={job.originalName}>{job.originalName}</strong>
             <span className={`job-chip tone-${status.tone}`} data-testid="workbench-status">{status.label}</span>
           </div>
-          {job.status === "failed" || job.status === "blocked" ? (
-            <p className="job-empty bad" data-testid="workbench-failed">這個工作沒有完成：{job.error ?? "原因未知"}</p>
+          {isStopped(job) ? (
+            <StoppedJob job={job} lead="這個工作沒有完成" />
           ) : job.status === "queued" || job.status === "running" ? (
             <p className="job-empty" data-testid="workbench-waiting">{bearName}正在處理，完成後這裡會出現封面、圖卡和文案。</p>
           ) : (

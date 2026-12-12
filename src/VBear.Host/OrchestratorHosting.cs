@@ -24,6 +24,8 @@ public sealed class BearWorkSink(BearRoster roster, StudioNotifier notifier, Han
         }
     }
 
+    public Task WaitUntilBearCanWorkAsync(string bearId, CancellationToken ct) => walk.WaitUntilCanWorkAsync(bearId, ct);
+
     public async Task BearFinishedAsync(string bearId, bool success, CancellationToken ct)
     {
         try

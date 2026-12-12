@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { JobView } from "../contracts";
 import { approveJob, saveArtifact } from "../studio/api";
-import { jobLabel, latestJob } from "../studio/jobs";
+import { isStopped, jobLabel, latestJob } from "../studio/jobs";
 import { DeliverControl } from "./DeliverControl";
+import { StoppedJob } from "./StoppedJob";
 import { WorkbenchFrame } from "./WorkbenchFrame";
 import { approveGate, draftBody, draftDirty, draftProblem, formOfDraft, parseDraft, PLATFORMS, SIMULATION_NOTICE, togglePlatform, type DraftForm } from "./data.ts";
 import { useArtifactJson } from "./useArtifact";
@@ -85,8 +86,8 @@ export function PublishWorkbench({ bearId, bearName, jobs, nameOf, acceptJob, on
             <strong className="job-name" title={job.originalName}>{job.originalName}</strong>
             <span className={`job-chip tone-${status.tone}`} data-testid="workbench-status">{status.label}</span>
           </div>
-          {job.status === "failed" || job.status === "blocked" ? (
-            <p className="job-empty bad" data-testid="workbench-failed">這個工作沒有完成：{job.error ?? "原因未知"}</p>
+          {isStopped(job) ? (
+            <StoppedJob job={job} lead="這個工作沒有完成" />
           ) : job.status === "queued" || job.status === "running" ? (
             <p className="job-empty" data-testid="workbench-waiting">{bearName}正在準備發布草稿。</p>
           ) : saved ? (

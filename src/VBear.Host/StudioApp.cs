@@ -146,9 +146,12 @@ public static class StudioApp
                 ["publish-bear"] = new FakePublishRunner(delay, clock),
                 ["support-bear"] = new FakeSupportRunner(delay, clock),
             };
+            foreach (var (bearId, cost) in jobs.FakeEstimateNtd)
+                if (runners.TryGetValue(bearId, out var inner) && cost >= 0) runners[bearId] = new FakeEstimateRunner(inner, cost);
             return new Orchestrator(sp.GetRequiredService<JobStore>(), runners, sp.GetRequiredService<IOrchestratorSink>(),
                 sp.GetRequiredService<SpendGuard>(), clock,
-                jobs.HandoffDelayMs is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : null);
+                jobs.HandoffDelayMs is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : null,
+                jobs.MaxParallel);
         });
         builder.Services.AddHostedService<OrchestratorService>();
         // Uploads are limited to 10 MB of picture; leave room for the multipart framing around it.

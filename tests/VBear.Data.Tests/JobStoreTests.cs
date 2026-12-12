@@ -255,10 +255,11 @@ public sealed class JobStoreTests : IDisposable
     {
         var job = NewJob(Store);
         File.WriteAllText(Path.Combine(_home, "jobs", job.Id, "job.json"),
-            OldJobJson.Replace("JOBID", job.Id).Replace("\"error\":null,", "\"error\":null,\"history\":null,\"inherited\":null,"));
+            OldJobJson.Replace("JOBID", job.Id).Replace("\"error\":null,", "\"error\":null,\"history\":null,\"inherited\":null,\"log\":null,"));
         var loaded = Store.Get(job.Id)!;
         Assert.Empty(loaded.History);
         Assert.Empty(loaded.Inherited);
+        Assert.Empty(loaded.Log);
     }
 
     [Fact]

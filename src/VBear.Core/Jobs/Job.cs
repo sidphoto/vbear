@@ -21,7 +21,12 @@ public enum JobStatus
     AwaitingApproval,
     /// <summary>A guard (the spend stop) refused to start the work. The reason is in <see cref="Job.Error"/>.</summary>
     Blocked,
+    /// <summary>A human gave up a blocked job (解除). Final; the reason it was blocked stays in <see cref="Job.Error"/> and the <see cref="Job.Log"/>.</summary>
+    Cancelled,
 }
+
+/// <summary>One thing that happened to a job outside the handoff line: <c>blocked</c>, <c>retried</c> or <c>cancelled</c>. Kept for good.</summary>
+public sealed record JobLogEntry(string Kind, DateTimeOffset Utc, string? Detail);
 
 /// <summary>A file a runner produced. Only artifacts listed on the job can be fetched over HTTP.</summary>
 /// <param name="Sha256">Lower-case hex of the content, set for files up to <see cref="JobRules.HashLimitBytes"/>; null when too big to hash.</param>
@@ -71,6 +76,9 @@ public sealed record Job(
     /// <summary>Set once a human approved publish work.</summary>
     public ApprovalRecord? Approval { get; init; }
 
+    /// <summary>Spend stops, retries and cancellations, oldest first (P4-a). Empty in an older file.</summary>
+    public IReadOnlyList<JobLogEntry> Log { get; init; } = [];
+
     [JsonIgnore] public string Owner => OwnerBearId ?? BearId;
     [JsonIgnore] public string CurrentStage => Stage ?? BearRole.StageOf(Owner);
 }
@@ -103,7 +111,9 @@ public static partial class JobRules
         [JobStatus.WaitingReview] = [JobStatus.Delivered, JobStatus.Running, JobStatus.Queued],
         [JobStatus.Delivered] = [],
         [JobStatus.Failed] = [],
-        [JobStatus.Blocked] = [],
+        // A human may run a blocked job again (it goes back to the queue and meets the guards again) or give it up.
+        [JobStatus.Blocked] = [JobStatus.Queued, JobStatus.Cancelled],
+        [JobStatus.Cancelled] = [],
     };
 
     [GeneratedRegex("^job-[0-9a-f]{12}$")]
@@ -123,7 +133,7 @@ public static partial class JobRules
 
     /// <summary>
     /// The job in its new state. <paramref name="error"/> is kept only for <see cref="JobStatus.Failed"/> and
-    /// <see cref="JobStatus.Blocked"/>; artifacts can only be set when the job reaches <see cref="JobStatus.WaitingReview"/>
+    /// <see cref="JobStatus.Blocked"/> and <see cref="JobStatus.Cancelled"/>; artifacts can only be set when the job reaches <see cref="JobStatus.WaitingReview"/>
     /// or <see cref="JobStatus.AwaitingApproval"/>. Throws <see cref="InvalidJobTransitionException"/> for an illegal move,
     /// and for the two moves the approval lock forbids: a publish job going straight to review, and anything leaving
     /// <see cref="JobStatus.AwaitingApproval"/> for review without an <paramref name="approval"/> by a human.
@@ -142,11 +152,20 @@ public static partial class JobRules
         {
             Status = to,
             UpdatedAt = now,
-            Error = to is JobStatus.Failed or JobStatus.Blocked ? error : null,
+            Error = to is JobStatus.Failed or JobStatus.Blocked or JobStatus.Cancelled ? error : null,
             Artifacts = to is JobStatus.WaitingReview or JobStatus.AwaitingApproval ? [.. artifacts ?? []] : to == JobStatus.Running ? [] : job.Artifacts,
             Approval = approval ?? job.Approval,
+            Log = LogFor(job, to, now, error),
         };
     }
+
+    private static IReadOnlyList<JobLogEntry> LogFor(Job job, JobStatus to, DateTimeOffset now, string? error) => to switch
+    {
+        JobStatus.Blocked => [.. job.Log, new JobLogEntry("blocked", now, error)],
+        JobStatus.Queued when job.Status == JobStatus.Blocked => [.. job.Log, new JobLogEntry("retried", now, null)],
+        JobStatus.Cancelled => [.. job.Log, new JobLogEntry("cancelled", now, error)],
+        _ => job.Log,
+    };
 
     /// <summary>
     /// Hands a reviewed job to the next bear: it becomes <see cref="JobStatus.Queued"/> for <paramref name="toBearId"/>,
@@ -206,6 +225,12 @@ public interface IOrchestratorSink
 {
     /// <summary>The bear starts working. False if the bear is in a state that cannot start work (the job then fails).</summary>
     Task<bool> BearStartedAsync(string bearId, CancellationToken ct);
+
+    /// <summary>
+    /// Returns when the bear can start work: a bear that is walking a handoff finishes its walk first (it is never
+    /// interrupted, and nothing is charged meanwhile). May throw <c>HandoffBusyException</c> when the wait is too long.
+    /// </summary>
+    Task WaitUntilBearCanWorkAsync(string bearId, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>The bear is done: <c>WaitingReview</c> after success, <c>Idle</c> after a failure.</summary>
     Task BearFinishedAsync(string bearId, bool success, CancellationToken ct);

@@ -37,7 +37,8 @@ public sealed record JobView(
     IReadOnlyList<HandoffEntry> History,
     IReadOnlyList<InheritedView> Inherited,
     ApprovalView? Approval,
-    string? ContentHash)
+    string? ContentHash,
+    IReadOnlyList<JobLogEntry> Log)
 {
     public static JobView From(Job job) => new(
         job.Id, job.Owner, job.OriginalName, job.Status, job.CreatedAt, job.UpdatedAt, job.Error,
@@ -46,7 +47,8 @@ public sealed record JobView(
         job.History,
         [.. job.Inherited.Select(i => new InheritedView(i.FromBearId, i.Artifact.Name, i.Artifact.ContentType, i.Artifact.Bytes, $"/api/jobs/{job.Id}/artifacts/{i.Artifact.Name}"))],
         job.Approval is { } a ? new ApprovalView(a.Utc, a.ApprovedBy, a.Simulated, ApprovalGate.SimulatedLabel) : null,
-        job.Status == JobStatus.AwaitingApproval ? ApprovalGate.ContentHash(job) : null);
+        job.Status == JobStatus.AwaitingApproval ? ApprovalGate.ContentHash(job) : null,
+        job.Log);
 }
 
 /// <summary>Body of <c>POST /api/jobs/{id}/deliver</c>.</summary>
@@ -231,6 +233,31 @@ public static class JobEndpoints
                 ApproveOutcome.HashMismatch or ApproveOutcome.ContentChanged =>
                     StudioEndpoints.Error(409, "內容和你核准時看到的不一樣，鎖沒有打開。請重新檢視再核准。"),
                 ApproveOutcome.NoDraft => StudioEndpoints.Error(409, "找不到發布草稿，無法核准。"),
+                _ => Results.Ok(JobView.From(job!)),
+            };
+        });
+
+        // A blocked job can be run again (202: it is queued and meets the spend stop once more; it may be blocked again) or
+        // given up (200, status cancelled, final). 409: the job is not blocked (so a double click is harmless).
+        app.MapPost("/api/jobs/{id}/retry", async (string id, HttpRequest request, Orchestrator orchestrator) =>
+        {
+            if (IsForeignOrigin(request)) return StudioEndpoints.Error(403, "只接受本機辦公室畫面的請求。");
+            var (outcome, job) = await orchestrator.RetryAsync(id, request.HttpContext.RequestAborted);
+            return outcome switch
+            {
+                RecoverOutcome.NotFound => StudioEndpoints.Error(404, $"找不到工作 {id}。"),
+                RecoverOutcome.WrongState => StudioEndpoints.Error(409, "只有被花費停損擋下的工作可以重跑。"),
+                _ => Results.Json(JobView.From(job!), statusCode: 202),
+            };
+        });
+        app.MapPost("/api/jobs/{id}/cancel", async (string id, HttpRequest request, Orchestrator orchestrator) =>
+        {
+            if (IsForeignOrigin(request)) return StudioEndpoints.Error(403, "只接受本機辦公室畫面的請求。");
+            var (outcome, job) = await orchestrator.CancelAsync(id, request.HttpContext.RequestAborted);
+            return outcome switch
+            {
+                RecoverOutcome.NotFound => StudioEndpoints.Error(404, $"找不到工作 {id}。"),
+                RecoverOutcome.WrongState => StudioEndpoints.Error(409, "只有被花費停損擋下的工作可以解除。"),
                 _ => Results.Ok(JobView.From(job!)),
             };
         });

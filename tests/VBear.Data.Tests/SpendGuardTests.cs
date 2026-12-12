@@ -24,6 +24,20 @@ public sealed class SpendGuardTests : IDisposable
     private string LedgerFile => Path.Combine(_home, "ledger", "spend-2026-12-12.json");
 
     [Fact]
+    public void Many_estimates_at_the_same_moment_never_add_up_past_the_cap()
+    {
+        var guard = Guard(20m);
+        var allowed = 0;
+        Parallel.For(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 16 }, i =>
+        {
+            if (guard.Check($"job-{i:D3}", "editor-bear", 1m).Allowed) Interlocked.Increment(ref allowed);
+        });
+        Assert.Equal(20, allowed);                                  // exactly the cap, never one more
+        Assert.Equal(20m, guard.Today().TotalNtd);
+        Assert.Equal(20, System.Text.Json.JsonDocument.Parse(File.ReadAllText(LedgerFile)).RootElement.GetProperty("entries").GetArrayLength());
+    }
+
+    [Fact]
     public void A_zero_estimate_is_allowed_even_with_no_cap_and_is_recorded_as_zero()
     {
         var guard = Guard(null);

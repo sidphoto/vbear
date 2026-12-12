@@ -772,6 +772,137 @@ public class JobEndpointTests
         Assert.Equal(held.ContentHash, (await Get(fx, job.Id)).ContentHash);
     }
 
+    // ---- P4-a: a Blocked job can be run again (重跑) or given up (解除) ----
+
+    private static StudioFixture Costly(decimal? cap, string estimate = "5", string? home = null, string? assets = null) =>
+        new(home: home, assetsRoot: assets, settings: new Dictionary<string, string?>
+        {
+            ["Studio:Jobs:FakeDelayMs"] = "0",
+            ["Studio:Jobs:HandoffDelayMs"] = "0",
+            ["Studio:Jobs:FakeEstimateNtd:editor-bear"] = estimate,
+            ["Studio:Guard:DailySpendCap"] = cap?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        });
+
+    private static Task<HttpResponseMessage> Post(StudioFixture fx, string id, string action, string? origin = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/jobs/{id}/{action}");
+        if (origin is not null) request.Headers.Add("Origin", origin);
+        return fx.Client.SendAsync(request);
+    }
+
+    private static async Task<JobView> BlockedJob(StudioFixture fx)
+    {
+        var created = await StudioFixture.Read<JobView>(await Upload(fx, "clip.mp4", Mp4()));
+        return await WaitForStatus(fx, created.Id, JobStatus.Blocked);
+    }
+
+    [Fact]
+    public async Task Retrying_a_blocked_job_is_accepted_runs_the_stop_again_and_the_log_keeps_both_blocks()
+    {
+        using var fx = Costly(cap: 1m);
+        var blocked = await BlockedJob(fx);
+        Assert.Equal(["blocked"], blocked.Log.Select(l => l.Kind));
+
+        var response = await Post(fx, blocked.Id, "retry", origin: "http://127.0.0.1:7788");
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(JobStatus.Queued, (await StudioFixture.Read<JobView>(response)).Status);
+
+        await Eventually(async () => (await Get(fx, blocked.Id)).Log.Count == 3);
+        var again = await Get(fx, blocked.Id);
+        Assert.Equal(JobStatus.Blocked, again.Status);                       // the cost is still above the cap
+        Assert.Equal(["blocked", "retried", "blocked"], again.Log.Select(l => l.Kind));
+        Assert.Equal(0m, (await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!.TotalNtd);   // the stop spent nothing
+    }
+
+    [Fact]
+    public async Task Giving_up_a_blocked_job_cancels_it_for_good_and_keeps_the_reason()
+    {
+        using var fx = Costly(cap: 1m);
+        var blocked = await BlockedJob(fx);
+        await using var hub = fx.Connect();
+        var seen = new List<JobView>();
+        hub.On<JobView>(StudioHub.JobChangedEvent, j => { lock (seen) seen.Add(j); });
+        await hub.StartAsync();
+
+        var response = await Post(fx, blocked.Id, "cancel");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var cancelled = await StudioFixture.Read<JobView>(response);
+        Assert.Equal(JobStatus.Cancelled, cancelled.Status);
+        Assert.Equal(blocked.Error, cancelled.Error);
+        Assert.Equal(["blocked", "cancelled"], cancelled.Log.Select(l => l.Kind));
+        await Eventually(() => { lock (seen) return Task.FromResult(seen.Any(j => j.Id == blocked.Id && j.Status == JobStatus.Cancelled)); });
+
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(fx, blocked.Id, "retry")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(fx, blocked.Id, "cancel")).StatusCode);
+        Assert.Equal(JobStatus.Cancelled, (await Get(fx, blocked.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Retry_and_cancel_answer_404_for_unknown_jobs_409_for_jobs_that_are_not_blocked_and_403_for_foreign_origins()
+    {
+        using var fx = Fixture();
+        var done = await Reviewed(fx);
+        foreach (var action in new[] { "retry", "cancel" })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await Post(fx, "job-000000000000", action)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await Post(fx, done.Id, action)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await Post(fx, done.Id, action, origin: "https://evil.example")).StatusCode);
+        }
+        Assert.Equal(JobStatus.WaitingReview, (await Get(fx, done.Id)).Status);
+    }
+
+    [Fact]
+    public async Task A_foreign_origin_cannot_run_or_give_up_a_blocked_job()
+    {
+        using var fx = Costly(cap: 1m);
+        var blocked = await BlockedJob(fx);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(fx, blocked.Id, "retry", origin: "https://evil.example")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Post(fx, blocked.Id, "cancel", origin: "https://evil.example")).StatusCode);
+        Assert.Equal(["blocked"], (await Get(fx, blocked.Id)).Log.Select(l => l.Kind));
+    }
+
+    [Fact]
+    public async Task After_the_app_restarts_a_blocked_job_is_still_blocked_and_a_higher_cap_lets_the_retry_pass()
+    {
+        var home = StudioFixture.NewTemp("restart-home");
+        string id;
+        string assets;
+        using (var first = Costly(cap: 1m, home: home))
+        {
+            assets = first.AssetsRoot;
+            id = (await BlockedJob(first)).Id;
+        }
+        using var second = Costly(cap: 50m, home: home, assets: assets);        // the next launch has more room
+        var after = await Get(second, id);
+        Assert.Equal(JobStatus.Blocked, after.Status);                           // nothing runs it by itself
+        Assert.Equal(["blocked"], after.Log.Select(l => l.Kind));
+
+        Assert.Equal(HttpStatusCode.Accepted, (await Post(second, id, "retry")).StatusCode);
+        var done = await WaitForStatus(second, id, JobStatus.WaitingReview);
+        Assert.Equal(["blocked", "retried"], done.Log.Select(l => l.Kind));
+        Assert.Equal(5m, (await second.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!.TotalNtd);
+    }
+
+    [Fact]
+    public async Task A_job_given_up_before_the_app_closed_is_still_cancelled_afterwards()
+    {
+        var home = StudioFixture.NewTemp("restart-cancel");
+        string id;
+        string assets;
+        using (var first = Costly(cap: 1m, home: home))
+        {
+            assets = first.AssetsRoot;
+            id = (await BlockedJob(first)).Id;
+            Assert.Equal(HttpStatusCode.OK, (await Post(first, id, "cancel")).StatusCode);
+        }
+        using var second = Costly(cap: 50m, home: home, assets: assets);
+        await Task.Delay(150);
+        var after = await Get(second, id);
+        Assert.Equal(JobStatus.Cancelled, after.Status);
+        Assert.Equal(["blocked", "cancelled"], after.Log.Select(l => l.Kind));
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(second, id, "retry")).StatusCode);
+    }
+
     private static string[] JobFolders(StudioFixture fx)
     {
         var root = Path.Combine(fx.Home, "jobs");

@@ -41,15 +41,44 @@ public class JobRulesTests
                 Assert.Equal(to, ex.To);
                 checkedPairs++;
             }
-        // 7 states x 7 targets = 49 pairs, 11 allowed.
-        Assert.Equal(38, checkedPairs);
+        // 8 states x 8 targets = 64 pairs, 13 allowed.
+        Assert.Equal(51, checkedPairs);
     }
 
     [Theory]
     [InlineData(JobStatus.Delivered)]
     [InlineData(JobStatus.Failed)]
-    [InlineData(JobStatus.Blocked)]
+    [InlineData(JobStatus.Cancelled)]
     public void Finished_states_have_no_way_out(JobStatus end) => Assert.Empty(JobRules.NextStates(end));
+
+    [Fact]
+    public void A_blocked_job_can_only_be_run_again_or_given_up()
+    {
+        Assert.Equal([JobStatus.Queued, JobStatus.Cancelled], JobRules.NextStates(JobStatus.Blocked));
+    }
+
+    [Fact]
+    public void Blocking_retrying_and_cancelling_are_all_written_to_the_job_log_and_nothing_is_lost()
+    {
+        var blocked = JobRules.Transition(NewJob(JobStatus.Queued), JobStatus.Blocked, T1, "超過上限");
+        Assert.Equal("超過上限", blocked.Error);
+        var retried = JobRules.Transition(blocked, JobStatus.Queued, T1.AddMinutes(1));
+        Assert.Null(retried.Error);
+        var blockedAgain = JobRules.Transition(retried, JobStatus.Blocked, T1.AddMinutes(2), "還是超過");
+        var cancelled = JobRules.Transition(blockedAgain, JobStatus.Cancelled, T1.AddMinutes(3), blockedAgain.Error);
+        Assert.Equal("還是超過", cancelled.Error);
+        Assert.Equal(["blocked", "retried", "blocked", "cancelled"], cancelled.Log.Select(l => l.Kind));
+        Assert.Equal(["超過上限", null, "還是超過", "還是超過"], cancelled.Log.Select(l => l.Detail));
+    }
+
+    [Fact]
+    public void A_job_file_from_before_the_log_existed_still_reads()
+    {
+        var old = System.Text.Json.JsonSerializer.Deserialize<Job>(
+            "{\"id\":\"job-0123456789ab\",\"bearId\":\"editor-bear\",\"originalName\":\"a.mp4\",\"inputFile\":\"source.mp4\",\"status\":0,\"createdAt\":\"2026-12-12T09:00:00+00:00\",\"updatedAt\":\"2026-12-12T09:00:00+00:00\",\"error\":null,\"artifacts\":[]}");
+        Assert.NotNull(old);
+        Assert.Empty(old.Log);
+    }
 
     [Fact]
     public void Queued_cannot_jump_to_review_without_running()

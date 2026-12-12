@@ -170,6 +170,7 @@ public sealed class JobStore(string home, TimeProvider? clock = null, Action<str
                 History = job.History ?? [],
                 Inherited = job.Inherited ?? [],
                 Artifacts = job.Artifacts ?? [],
+                Log = job.Log ?? [],
             };
         }
         catch (JsonException)

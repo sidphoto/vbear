@@ -53,6 +53,8 @@ public sealed class HandoffChoreographer : IAsyncDisposable
     private readonly Action<string, Exception?>? _onProblem;
     private readonly CancellationTokenSource _stopping = new();
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _departGate = new(1, 1);
+    // Keyed by job: several handoffs may be under way at once (P4-a), and one that never walked must not take another's trip.
     private readonly Dictionary<string, Trip> _trips = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task> _returns = new(StringComparer.Ordinal);
     private WaypointGraph? _graph;
@@ -92,23 +94,40 @@ public sealed class HandoffChoreographer : IAsyncDisposable
             WaypointGraphBuilder.DeskNodeId(fromBearId), WaypointGraphBuilder.DeskNodeId(toBearId));
         if (route is null) return null;
 
-        if (!await WaitUntilFreeAsync(toBearId, ct)) throw new HandoffBusyException(toBearId);
-        if (!await WaitUntilFreeAsync(fromBearId, ct)) throw new HandoffBusyException(fromBearId);
+        // Several lanes may depart at the same moment (P4-a). Waiting happens outside the gate; the check and the move do
+        // not, so two jobs can never both take the same sender.
+        var deadline = _clock.GetUtcNow() + MaxBusyWait;
+        while (true)
+        {
+            if (!await WaitUntilFreeAsync(toBearId, waitForWork: true, deadline, ct)) throw new HandoffBusyException(toBearId);
+            // A sender that is working on another job cannot walk: the job simply arrives, the sender is not interrupted.
+            if (!await WaitUntilFreeAsync(fromBearId, waitForWork: false, deadline, ct)) throw new HandoffBusyException(fromBearId);
 
-        // A bear that was sent off to the coffee machine is called back: its wander is dropped (the behaviour engine
-        // sees the state change and forgets its plan).
-        await CancelWanderAsync(toBearId, ct);
-        await CancelWanderAsync(fromBearId, ct);
+            await _departGate.WaitAsync(ct);
+            try
+            {
+                if (IsBusy(toBearId, waitForWork: true) || IsBusy(fromBearId, waitForWork: false)) continue; // someone else got there first
 
-        var sender = _roster.Summaries().FirstOrDefault(b => b.Id == fromBearId);
-        if (sender is null || sender.State is not (BearState.WaitingReview or BearState.Idle)) return null;
-        var change = _roster.TryTransitionIf(
-            fromBearId, sender.State, sender.StateSince, BearState.WalkingHandoff, receiverDesk.Id, route.Ids);
-        if (change is null) return null;
+                // A bear that was sent off to the coffee machine is called back: its wander is dropped (the behaviour engine
+                // sees the state change and forgets its plan).
+                await CancelWanderAsync(toBearId, ct);
+                await CancelWanderAsync(fromBearId, ct);
 
-        lock (_gate) _trips[fromBearId] = new Trip(senderDesk.Id, route.Ids, route.Length);
-        await PublishAsync(change, ct);
-        return BearBehaviorEngine.WalkTime(route);
+                var sender = _roster.Summaries().FirstOrDefault(b => b.Id == fromBearId);
+                if (sender is null || sender.State is not (BearState.WaitingReview or BearState.Idle)) return null;
+                var change = _roster.TryTransitionIf(
+                    fromBearId, sender.State, sender.StateSince, BearState.WalkingHandoff, receiverDesk.Id, route.Ids);
+                if (change is null) return null;
+
+                lock (_gate) _trips[jobId] = new Trip(senderDesk.Id, route.Ids, route.Length);
+                await PublishAsync(change, ct);
+                return BearBehaviorEngine.WalkTime(route);
+            }
+            finally
+            {
+                _departGate.Release();
+            }
+        }
     }
 
     /// <summary>
@@ -123,7 +142,7 @@ public sealed class HandoffChoreographer : IAsyncDisposable
         Trip? trip;
         lock (_gate)
         {
-            _trips.Remove(fromBearId, out trip);
+            _trips.Remove(jobId, out trip);
         }
         var sender = _roster.Summaries().FirstOrDefault(b => b.Id == fromBearId);
         if (sender is null) return;
@@ -160,11 +179,15 @@ public sealed class HandoffChoreographer : IAsyncDisposable
     {
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate) _returns[bearId] = finished.Task;
+        // The timer is armed here, before the background task starts, so that "the bear is walking home" and "the walk-home
+        // timer exists" become true together: a caller (or a test moving a manual clock) that sees the bear returning can
+        // never move time past a timer that is not there yet.
+        var timer = walkHome > TimeSpan.Zero ? Task.Delay(walkHome, _clock, _stopping.Token) : Task.CompletedTask;
         _ = Task.Run(async () =>
         {
             try
             {
-                if (walkHome > TimeSpan.Zero) await Task.Delay(walkHome, _clock, _stopping.Token);
+                await timer;
                 var next = _holdsOtherWork(bearId) ? BearState.WaitingReview : BearState.Idle;
                 // Only if nothing else moved the bear meanwhile (for example a new job sent it to work).
                 var change = _roster.TryTransitionIf(bearId, BearState.WalkingToAnchor, walking.UtcTime, next);
@@ -185,10 +208,36 @@ public sealed class HandoffChoreographer : IAsyncDisposable
         });
     }
 
-    /// <summary>A bear is busy while it is working, in the middle of a handoff walk, or walking home from one.</summary>
-    private async Task<bool> WaitUntilFreeAsync(string bearId, CancellationToken ct)
+    /// <summary>
+    /// A bear is busy while it is walking a handoff or walking home from one, and (when <paramref name="waitForWork"/>) while it is working.
+    /// A sender passes <c>false</c>: working is not a reason to wait for it, only not to walk it.
+    /// </summary>
+    private bool IsBusy(string bearId, bool waitForWork)
+    {
+        lock (_gate)
+        {
+            if (_returns.ContainsKey(bearId)) return true;
+        }
+        var state = _roster.Summaries().FirstOrDefault(b => b.Id == bearId)?.State;
+        return state == BearState.WalkingHandoff || (waitForWork && state == BearState.Working);
+    }
+
+    /// <summary>
+    /// Waits until the bear is not mid-handoff (<c>WalkingHandoff</c>), the only walking state from which it cannot start work.
+    /// A bear walking home may start at once. Throws <see cref="HandoffBusyException"/> after <see cref="MaxBusyWait"/>.
+    /// </summary>
+    public async Task WaitUntilCanWorkAsync(string bearId, CancellationToken ct)
     {
         var deadline = _clock.GetUtcNow() + MaxBusyWait;
+        while (_roster.Summaries().FirstOrDefault(b => b.Id == bearId)?.State == BearState.WalkingHandoff)
+        {
+            if (_clock.GetUtcNow() >= deadline) throw new HandoffBusyException(bearId);
+            await Task.Delay(BusyPoll, _clock, ct);
+        }
+    }
+
+    private async Task<bool> WaitUntilFreeAsync(string bearId, bool waitForWork, DateTimeOffset deadline, CancellationToken ct)
+    {
         while (_clock.GetUtcNow() < deadline)
         {
             Task? returning;
@@ -198,8 +247,7 @@ public sealed class HandoffChoreographer : IAsyncDisposable
                 await returning.WaitAsync(ct);
                 continue;
             }
-            var state = _roster.Summaries().FirstOrDefault(b => b.Id == bearId)?.State;
-            if (state is not (BearState.Working or BearState.WalkingHandoff)) return true;
+            if (!IsBusy(bearId, waitForWork)) return true;
             await Task.Delay(BusyPoll, _clock, ct);
         }
         return false;
@@ -246,5 +294,6 @@ public sealed class HandoffChoreographer : IAsyncDisposable
         await _stopping.CancelAsync();
         try { await WhenIdleAsync(); } catch { /* shutting down */ }
         _stopping.Dispose();
+        _departGate.Dispose();
     }
 }

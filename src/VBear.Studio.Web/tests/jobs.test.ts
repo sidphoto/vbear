@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { EditkinState, JobView } from "../src/contracts.ts";
-import { applyJob, applyJobsSnapshot, deliverTargets, dragHasFiles, editkinButton, jobLabel, jobStatusText, latestJob, previewOf } from "../src/studio/jobs.ts";
-import { approveJob, checkVideoFile, deliverJob, feedBear, loadJobs, loadSpend, MAX_VIDEO_BYTES, type FetchLike } from "../src/studio/api.ts";
+import { applyJob, applyJobsSnapshot, canRecover, deliverTargets, dragHasFiles, editkinButton, isStopped, jobLabel, jobStatusText, latestJob, logLine, previewOf } from "../src/studio/jobs.ts";
+import { approveJob, cancelJob, checkVideoFile, deliverJob, retryJob, feedBear, loadJobs, loadSpend, MAX_VIDEO_BYTES, type FetchLike } from "../src/studio/api.ts";
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -20,6 +20,7 @@ const job = (over: Partial<JobView> = {}): JobView => ({
   inherited: [],
   approval: null,
   contentHash: null,
+  log: [],
   ...over,
 });
 
@@ -248,4 +249,67 @@ test("loadJobs without a bear asks for every job", async () => {
   let url = "";
   await loadJobs(undefined, async (u) => ((url = u), json(200, [])));
   assert.equal(url, "/api/jobs");
+});
+
+// ---- P4-a: blocked jobs can be run again or given up ----
+
+test("a cancelled job reads 已解除 (muted, not an error) and is stopped but cannot be recovered", () => {
+  assert.equal(jobStatusText("cancelled").label, "已解除");
+  assert.equal(jobStatusText("cancelled").tone, "muted");
+  const cancelled = job({ status: "cancelled", error: "超過上限" });
+  assert.equal(jobLabel(cancelled).label, "已解除");
+  assert.equal(isStopped(cancelled), true);
+  assert.equal(canRecover(cancelled), false);
+});
+
+test("only a blocked job offers 重跑 and 解除; a failed one is stopped but a crash, a running one is not stopped at all", () => {
+  assert.equal(canRecover(job({ status: "blocked" })), true);
+  for (const status of ["queued", "running", "awaitingApproval", "waitingReview", "delivered", "failed", "cancelled"] as const)
+    assert.equal(canRecover(job({ status })), false, status);
+  assert.equal(canRecover(null), false);
+  assert.equal(isStopped(job({ status: "failed" })), true);
+  assert.equal(isStopped(job({ status: "blocked" })), true);
+  assert.equal(isStopped(job({ status: "running" })), false);
+  assert.equal(isStopped(job({ status: "waitingReview" })), false);
+});
+
+test("logLine says what happened in plain words and keeps the server's sentence", () => {
+  assert.equal(logLine({ kind: "blocked", utc: "2026-12-12T04:00:00Z", detail: "今天已超過上限" }), "被擋下：今天已超過上限");
+  assert.equal(logLine({ kind: "retried", utc: "2026-12-12T04:00:00Z", detail: null }), "按了重跑");
+  assert.equal(logLine({ kind: "cancelled", utc: "2026-12-12T04:00:00Z", detail: "x" }), "按了解除：x");
+  assert.equal(logLine({ kind: "something-new", utc: "2026-12-12T04:00:00Z", detail: null }), "發生了一件事");
+});
+
+test("applyJob: a retried job (longer log) replaces the blocked copy even at the same instant, and a stale blocked copy never wins back", () => {
+  const entry = (kind: string) => ({ kind, utc: "2026-12-12T04:00:00.000Z", detail: null });
+  const blocked = job({ status: "blocked", updatedAt: "2026-12-12T04:00:01.000Z", log: [entry("blocked")] });
+  const retried = job({ status: "queued", updatedAt: "2026-12-12T04:00:01.000Z", log: [entry("blocked"), entry("retried")] });
+  assert.equal(applyJob([blocked], retried)[0]!.status, "queued");
+  assert.equal(applyJob([retried], blocked)[0]!.status, "queued");
+  const later = job({ status: "blocked", updatedAt: "2026-12-12T04:00:05.000Z", log: [entry("blocked"), entry("retried"), entry("blocked")] });
+  assert.equal(applyJob([retried], later)[0]!.status, "blocked");
+});
+
+test("retryJob and cancelJob post to the job, say what the server said on a refusal, and never throw", async () => {
+  let seen: { url: string; method?: string } | undefined;
+  const ok: FetchLike = async (u, init) => ((seen = { url: String(u), method: init?.method }), json(202, job({ status: "queued" })));
+  const r = await retryJob("job-000000000001", ok);
+  assert.deepEqual(seen, { url: "/api/jobs/job-000000000001/retry", method: "POST" });
+  assert.equal(r.ok, true);
+  assert.equal(r.job?.status, "queued");
+  const c = await cancelJob("job-000000000001", async (u, init) => ((seen = { url: String(u), method: init?.method }), json(200, job({ status: "cancelled" }))));
+  assert.equal(seen!.url, "/api/jobs/job-000000000001/cancel");
+  assert.equal(c.job?.status, "cancelled");
+
+  const refused = await retryJob("job-000000000001", async () => json(409, { error: "只有被花費停損擋下的工作可以重跑。" }));
+  assert.deepEqual([refused.ok, refused.message], [false, "只有被花費停損擋下的工作可以重跑。"]);
+  const bare = await cancelJob("x", async () => new Response("nope", { status: 500 }));
+  assert.equal(bare.ok, false);
+  assert.match(bare.message, /HTTP 500/);
+  const down = await retryJob("x", async () => { throw new TypeError("fetch failed"); });
+  assert.equal(down.ok, false);
+  assert.match(down.message, /連不上/);
+  const noBody = await retryJob("x", async () => new Response(null, { status: 202 }));
+  assert.equal(noBody.ok, true);
+  assert.equal(noBody.job, undefined);
 });

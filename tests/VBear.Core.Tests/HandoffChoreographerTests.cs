@@ -229,6 +229,101 @@ public class HandoffChoreographerTests
     }
 
     [Fact]
+    public async Task A_sender_that_is_working_on_another_job_is_not_waited_for_and_not_walked_the_job_just_arrives()
+    {
+        await using var rig = new Rig().Reviewing("editor-bear");
+        rig.Roster.Transition("editor-bear", BearState.Working);   // the editor is already busy with its next video
+        var before = rig.Events.Changes.Count;
+
+        var walk = await rig.Walk.DepartAsync("job-aaaaaaaaaaaa", "editor-bear", "design-bear", CancellationToken.None);
+
+        Assert.Null(walk);
+        Assert.Equal(BearState.Working, rig.Bear("editor-bear").State);
+        Assert.Equal(before, rig.Events.Changes.Count);
+        await rig.Walk.ArriveAsync("job-aaaaaaaaaaaa", "editor-bear", "design-bear", CancellationToken.None);
+        Assert.Equal(BearState.Working, rig.Bear("editor-bear").State);   // arrival never touches a working sender
+        Assert.Single(rig.Events.Acks);
+    }
+
+    [Fact]
+    public async Task Two_handoffs_that_leave_the_same_sender_at_the_same_moment_take_turns_and_nobody_is_left_walking()
+    {
+        await using var rig = new Rig().Reviewing("editor-bear");
+        var a = rig.Walk.DepartAsync("job-aaaaaaaaaaaa", "editor-bear", "design-bear", CancellationToken.None);
+        var b = rig.Walk.DepartAsync("job-bbbbbbbbbbbb", "editor-bear", "publish-bear", CancellationToken.None);
+        await Task.Delay(50);
+        Assert.Equal(1, new[] { a, b }.Count(t => t.IsCompleted));   // exactly one set off
+        var (first, second, firstJob, firstTo, secondJob, secondTo) = a.IsCompleted
+            ? (a, b, "job-aaaaaaaaaaaa", "design-bear", "job-bbbbbbbbbbbb", "publish-bear")
+            : (b, a, "job-bbbbbbbbbbbb", "publish-bear", "job-aaaaaaaaaaaa", "design-bear");
+        var firstWalk = (await first)!.Value;
+
+        await rig.Walk.ArriveAsync(firstJob, "editor-bear", firstTo, CancellationToken.None);
+        rig.Roster.Transition(firstTo, BearState.Working);   // so the second receiver is not the same bear that just arrived
+        // The walk-home timer is armed before ArriveAsync returns (StartReturn registers it synchronously), and the other
+        // handoff may also have a poll timer pending, so "at least one timer" is not enough to say the walk home is there:
+        // check the bear itself, then move time.
+        Assert.True(rig.Walk.IsReturning("editor-bear"));
+        await rig.Clock.WaitForTimersAsync();
+        rig.Clock.Advance(firstWalk);                          // the editor is home
+        var secondWalk = await second;
+        Assert.NotNull(secondWalk);
+        Assert.Equal(BearState.WalkingHandoff, rig.Bear("editor-bear").State);
+
+        await rig.Walk.ArriveAsync(secondJob, "editor-bear", secondTo, CancellationToken.None);
+        await rig.Clock.WaitForTimersAsync();
+        rig.Clock.Advance(secondWalk!.Value);
+        await rig.Walk.WhenIdleAsync();
+        Assert.Equal(BearState.Idle, rig.Bear("editor-bear").State);
+    }
+
+    [Fact]
+    public async Task A_bear_in_the_middle_of_a_handoff_walk_cannot_start_work_until_the_walk_is_over_but_a_bear_walking_home_can()
+    {
+        await using var rig = new Rig().Reviewing("editor-bear");
+        var walk = (await rig.Walk.DepartAsync("job-aaaaaaaaaaaa", "editor-bear", "design-bear", CancellationToken.None))!.Value;
+        Assert.Equal(BearState.WalkingHandoff, rig.Bear("editor-bear").State);
+
+        var waiting = rig.Walk.WaitUntilCanWorkAsync("editor-bear", CancellationToken.None);   // a new job reached the walking bear's lane
+        await rig.Clock.WaitForTimersAsync();
+        rig.Clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.False(waiting.IsCompleted);                                                      // not interrupted, nothing starts
+
+        await rig.Walk.ArriveAsync("job-aaaaaaaaaaaa", "editor-bear", "design-bear", CancellationToken.None);   // now it walks home
+        Assert.Equal(BearState.WalkingToAnchor, rig.Bear("editor-bear").State);
+        await rig.Clock.WaitForTimersAsync(2);                                                  // the poll and the walk home
+        rig.Clock.Advance(HandoffChoreographer.BusyPoll);
+        await waiting;                                                                          // walking home may start work at once
+        Assert.True(walk > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task A_bear_that_stays_in_its_handoff_walk_for_a_minute_ends_the_wait_with_a_busy_error()
+    {
+        await using var rig = new Rig().Reviewing("editor-bear");
+        await rig.Walk.DepartAsync("job-aaaaaaaaaaaa", "editor-bear", "design-bear", CancellationToken.None);
+
+        var waiting = rig.Walk.WaitUntilCanWorkAsync("editor-bear", CancellationToken.None);
+        for (var waited = TimeSpan.Zero; waited <= HandoffChoreographer.MaxBusyWait && !waiting.IsCompleted; waited += HandoffChoreographer.BusyPoll)
+        {
+            await rig.Clock.WaitForTimersAsync();
+            rig.Clock.Advance(HandoffChoreographer.BusyPoll);
+        }
+        var ex = await Assert.ThrowsAsync<HandoffBusyException>(() => waiting);
+        Assert.Equal("editor-bear", ex.BearId);
+        Assert.Equal(BearState.WalkingHandoff, rig.Bear("editor-bear").State);   // nobody was moved
+    }
+
+    [Fact]
+    public async Task A_bear_that_is_not_walking_a_handoff_can_start_work_without_waiting()
+    {
+        await using var rig = new Rig().Reviewing("editor-bear");
+        await rig.Walk.WaitUntilCanWorkAsync("editor-bear", CancellationToken.None);
+        await rig.Walk.WaitUntilCanWorkAsync("design-bear", CancellationToken.None);
+        Assert.Equal(0, rig.Clock.PendingTimers);
+    }
+
+    [Fact]
     public async Task A_sender_that_lost_its_state_after_a_restart_still_walks_from_idle()
     {
         await using var rig = new Rig();   // bears start Idle; the job on disk says WaitingReview

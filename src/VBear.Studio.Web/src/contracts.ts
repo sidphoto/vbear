@@ -134,7 +134,7 @@ export interface EditkinState {
 
 // ---- Jobs: feeding a video to a bear (GET/POST /api/jobs, SignalR JobChanged) ----
 
-export type JobStatus = "queued" | "running" | "awaitingApproval" | "waitingReview" | "delivered" | "failed" | "blocked";
+export type JobStatus = "queued" | "running" | "awaitingApproval" | "waitingReview" | "delivered" | "failed" | "blocked" | "cancelled";
 
 export interface JobArtifact {
   name: string;
@@ -164,6 +164,15 @@ export interface JobView {
   approval: JobApproval | null;
   /** Only while `status` is awaitingApproval: send it back to POST /api/jobs/{id}/approve. */
   contentHash: string | null;
+  /** What happened when the job was stopped, run again or given up (oldest first). Empty for a job that never was. */
+  log: JobLogEntry[];
+}
+
+/** `blocked` (the spend stop or approval lock said no), `retried` (重跑) or `cancelled` (解除). `detail` is the server's sentence. */
+export interface JobLogEntry {
+  kind: "blocked" | "retried" | "cancelled" | string;
+  utc: string;
+  detail: string | null;
 }
 
 export interface HandoffEntry {

@@ -170,7 +170,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - P3-c 審查四點建議：(a) 交付鈕可帶 `disabledReason`，圖文工作台有未存的文案時寫「先儲存文案再交付」；(b) `ArtifactEditService` 寫檔前用 `store.ResolveArtifact` 確認檔案可信（被換成連結、不見、大小或雜湊不符回 409）；(c) 工位標籤靠近畫布左右邊緣時貼邊（`deskLabelEdge`），不再被切；(d) 發布熊在核准鎖前的氣泡改「等你核准」。
 - 測試：`dotnet build` 0 錯誤；`dotnet test` Core 165、Data 109、Mcp 43、AssetTool 58、Host 211，共 586 全過；`npm test` 82 通過；`npm run build` 成功。
 - 實機 Photino（暫存 VBEAR2_HOME，自製 mp4）整窗截圖 `docs/evidence/p3d-1` 到 `p3d-11`：剪輯熊等看、圖文工作台、有未存文案時擋交付、發布熊等核准（辦公室）、核准鎖畫面、核准後（模擬）、最右工位標籤、客服工作台、歸檔、HUD 設了上限、HUD 帳本壞掉顯示未知。每一棒的按鈕都在視窗內點過。
-- 已知限制／誠實註記：(1) 實機的 mp4 是用 curl 帶 Origin 上傳（檔案無法拖進 WKWebView），上傳之後每一步都是在視窗內點的；(2) 假執行器預估都是 0，所以真視窗看不到 Blocked，花費停損以 xunit 端對端驗證；(3) 封面是產生的佔位圖；(4) 沒有連 Editkin（剪輯軟體狀態顯示未知）；(5) 全 app 一次只處理一份工作；(6) `Blocked` 目前是終點。
+- 已知限制／誠實註記：(1) 實機的 mp4 是用 curl 帶 Origin 上傳（檔案無法拖進 WKWebView），上傳之後每一步都是在視窗內點的；(2) 假執行器預估都是 0，所以真視窗看不到 Blocked，花費停損以 xunit 端對端驗證；(3) 封面是產生的佔位圖；(4) 沒有連 Editkin（剪輯軟體狀態顯示未知）；(5) 全 app 一次只處理一份工作；(6) `Blocked` 目前是終點（P4-a 已解）。
 
 ### Phase 3 完成總結
 - 驗收達成：自媒體流程（剪輯→圖文→發布→客服→歸檔）端對端跑完，發布前一定停在人類核准關卡，核准後只寫模擬計畫檔，沒有任何真實對外動作。
@@ -182,13 +182,22 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 ### 待決／可清理（刪任何東西都要先列清單，經負責人交 CEO 轉董事長同意）
 - `src/VBear.Agents/FakePassThroughRunner.cs`：P3-c 起不再接進正式流程，保留當測試替身（相關測試照舊，不改名、不刪）。是否刪除，P3-d 收尾時由負責人一併提出，同意前不動。（負責人 2026-12-12 13:42 決定）
 
-## Phase 4：未開始
+## Phase 4：進行中（P4-a 已本機 commit；P4-b 進行中；P4-c／d 未開始）
+
+### P4-a 實作結果（2026-12-12；審查員第 2 輪 PASS，本機 commit；基底 fcf3b2b）
+- 多工作並行：`Orchestrator` 每隻熊一條處理線（Channel＋worker），不同熊同時做不同工作、同熊排隊、同一份工作仍依 HandoffGraph 一步一步走；並行上限 `Studio:Jobs:MaxParallel`（預設 4，夾在 1–64）。`HandoffChoreographer` 改成以 jobId 記路程並加出發閘門，兩份交接同時進行互不覆蓋。
+- 花費停損在並行下仍正確：`SpendGuard.Check` 在鎖內讀帳本、判斷、寫入一筆才回傳，這筆就是預留，不退還；有競爭測試（64 個檢查、16 條執行緒，總和不超過上限）。
+- `Blocked` 不再是終點：新增最終狀態 `Cancelled`；`POST /api/jobs/{id}/retry`（重跑，重新過花費停損與核准鎖，上限調高或成本降下才會過，否則再被擋並多一筆紀錄）、`POST /api/jobs/{id}/cancel`（解除，保留檔案與歷史）；非 Blocked 回 409、外來 Origin 403；`Job.Log` 記 blocked／retried／cancelled；前端四個工作台共用 `StoppedJob.tsx` 顯示原因、紀錄與兩顆按鈕。重開 App：Queued 重新排隊、Running 轉 Failed、Blocked／Cancelled 維持原樣（有測試）。
+- 測試（第 1 輪審查修正後）：xunit AssetTool 58、Core 173、Data 110、Host 230、Mcp 43（共 614）；`dotnet test VBear.sln` 整個方案連跑 3 次＋`--blame-hang-timeout 60s` 1 次，全過、無掛死；`npm test` 87；`npm run build` 成功；`dotnet build` 0 警告 0 錯誤。
+- 整窗截圖（Photino，自己看過）：`docs/evidence/p4a-1-two-bears-working.png`（兩隻熊同時工作中）、`p4a-2-blocked-retry-cancel.png`（Blocked 工作與重跑／解除按鈕）、`p4a-3-retry-blocked-again-log.png`（按重跑後再次被擋，紀錄多一筆）、`p4a-4-cancelled-after-restart.png`（按解除後重開 App，仍是已解除，紀錄完整）。
+- 第 1 輪審查（REVISE，3 必修）已修：(1) `RunAsync` 改為先做完 `RecoverAsync` 再啟動各熊處理線，啟動期間交入的工作不再被誤判成閃退而 Failed，且已在線上排隊的工作不會被重複入列（`Enqueue` 回 false）、復原也不會殺掉自己正在跑的工作；(2) 開工前（在花費預留之前）先等熊結束交接走動（新增 `IOrchestratorSink.WaitUntilBearCanWorkAsync`＋`HandoffChoreographer.WaitUntilCanWorkAsync`），等超過 60 秒才失敗且不扣款；(3) `StartReturn` 改成在進背景前同步武裝走回程計時器，修掉 `HandoffChoreographerTests` 會讓整個方案測試掛死的競爭。另補：`JobStore.Read` 補 `Log = job.Log ?? []`、ARCHITECTURE 兩處過時句。
+- 已知限制／誠實註記：(1) 花費預留不退還：開跑前就記帳，之後失敗或中止仍算進去；(2) 重跑不重播走位動畫；(3) 送件熊自己還在 Working 時不走位，工作直接到達；(4) 假執行器預估都是 0，真視窗的 Blocked 是用示範／測試用設定 `Studio:Jobs:FakeEstimateNtd:<bearId>` 做出來的（沒有真的花錢）；(5) 真視窗中要讓重跑通過，必須重啟並調高 `Studio:Guard:DailySpendCap`（上限是設定檔，沒有 UI），本次只拍到「再次被擋」；(6) 只有 Blocked 能重跑／解除，Running 不能取消，也沒有批次操作；(7) 兩熊同時工作的截圖是先交一份給圖文熊、再上傳另一份給剪輯熊（目前只有剪輯熊收上傳），上傳用 curl 不是 Finder 拖檔；(8) 工作台切換時「已重跑」這則提示會因元件重新掛載而消失（紀錄仍在）；(9) 阻擋原因在段落與紀錄各出現一次。
 
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。
 - 從 Phase 3 的已知限制帶過來（寫入者建議，順序與取捨由負責人定）：
   1. 真實執行器取代假執行器（每一個都要先過花費停損與核准鎖，成本預估不得再是 0 的假值）。
-  2. 多工作並行（目前全 app 一次只跑一份工作）與 `Blocked` 工作的重跑／解除。
+  2. ~~多工作並行與 `Blocked` 工作的重跑／解除~~（P4-a 已做，審查員第 2 輪 PASS，本機 commit）。
   3. Editkin 外部 MCP 接進剪輯熊（只走外部 MCP，不嵌 GPL 原始碼）。
   4. 封面改成影片真實影格（本機 ffmpeg 找不到時仍退回佔位圖）。
   5. HUD 模型配額與 KPI 找到真實來源之前維持「未知」。

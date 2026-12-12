@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { EditkinState, JobView } from "../contracts";
 import { deliverJob, loadEditkin } from "../studio/api";
-import { deliverTargets, editkinButton, jobLabel, latestJob, previewOf } from "../studio/jobs";
+import { deliverTargets, editkinButton, isStopped, jobLabel, latestJob, previewOf } from "../studio/jobs";
+import { StoppedJob } from "./StoppedJob";
 import { WorkbenchFrame } from "./WorkbenchFrame";
 
 interface Props {
@@ -85,8 +86,8 @@ export function EditorWorkbench({ bearId, bearName, jobs, onPickFile, feedMessag
                 data-testid="workbench-video"
                 aria-label={`成品預覽：${preview.name}`}
               />
-            ) : job.status === "failed" ? (
-              <p className="job-empty bad" data-testid="workbench-failed">這支影片沒有剪成：{job.error ?? "原因未知"}</p>
+            ) : isStopped(job) ? (
+              <StoppedJob job={job} lead="這支影片沒有剪成" />
             ) : (
               <p className="job-empty" data-testid="workbench-waiting">{bearName}正在處理，完成後這裡會出現預覽。</p>
             )}

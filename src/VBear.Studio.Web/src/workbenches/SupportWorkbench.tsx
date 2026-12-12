@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { JobView } from "../contracts";
-import { jobLabel, latestJob } from "../studio/jobs";
+import { isStopped, jobLabel, latestJob } from "../studio/jobs";
 import { DeliverControl } from "./DeliverControl";
+import { StoppedJob } from "./StoppedJob";
 import { WorkbenchFrame } from "./WorkbenchFrame";
 import { parseBrief, platformLabel, scriptFor, SIMULATION_NOTICE } from "./data.ts";
 import { useArtifactJson } from "./useArtifact";
@@ -34,8 +35,8 @@ export function SupportWorkbench({ bearId, bearName, jobs, nameOf, onDelivered, 
             <strong className="job-name" title={job.originalName}>{job.originalName}</strong>
             <span className={`job-chip tone-${status.tone}`} data-testid="workbench-status">{status.label}</span>
           </div>
-          {job.status === "failed" || job.status === "blocked" ? (
-            <p className="job-empty bad" data-testid="workbench-failed">這個工作沒有完成：{job.error ?? "原因未知"}</p>
+          {isStopped(job) ? (
+            <StoppedJob job={job} lead="這個工作沒有完成" />
           ) : job.status === "queued" || job.status === "running" ? (
             <p className="job-empty" data-testid="workbench-waiting">{bearName}正在整理客服規則。</p>
           ) : value ? (

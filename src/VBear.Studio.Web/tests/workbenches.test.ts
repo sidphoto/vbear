@@ -17,7 +17,7 @@ const job = (o: Partial<JobView> = {}): JobView => ({
   artifacts: [{ name: "publish-draft.json", contentType: "application/json", bytes: 100, url: "/api/jobs/j1/artifacts/publish-draft.json" }],
   stage: "publish", history: [],
   inherited: [{ fromBearId: "design-bear", name: "design-copy.json", contentType: "application/json", bytes: 50, url: "/api/jobs/j1/inherited/design-copy.json" }],
-  approval: null, contentHash: "abc", ...o,
+  approval: null, contentHash: "abc", log: [], ...o,
 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 

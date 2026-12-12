@@ -1,5 +1,5 @@
 // Pure helpers for the video-feeding pipeline: the job list, what to say about a job, and the workbench buttons.
-import type { EditkinState, JobStatus, JobView } from "./../contracts";
+import type { EditkinState, JobLogEntry, JobStatus, JobView } from "./../contracts";
 
 /** The only bear that takes videos in this phase. */
 export const EDITOR_BEAR_ID = "editor-bear";
@@ -21,7 +21,11 @@ export function applyJob(list: JobView[], job: JobView): JobView[] {
     if (knownAt > incomingAt) return list;
     // Same instant: the server clock only has so many digits, so a later step of the same run can carry the same
     // updatedAt. Never let the earlier step (lower weight) replace the later one.
-    if (knownAt === incomingAt && STATUS_WEIGHT[known.status] > STATUS_WEIGHT[job.status]) return list;
+    // A job that was run again carries a longer log: that is the newer copy even though its status weighs less.
+    const knownLog = known.log?.length ?? 0;
+    const incomingLog = job.log?.length ?? 0;
+    if (knownAt === incomingAt && knownLog > incomingLog) return list;
+    if (knownAt === incomingAt && knownLog === incomingLog && STATUS_WEIGHT[known.status] > STATUS_WEIGHT[job.status]) return list;
   }
   return [...list.filter((j) => j.id !== job.id), job].sort(byNewest).slice(0, MAX_KEPT_JOBS);
 }
@@ -40,9 +44,10 @@ const STATUS_WEIGHT: Record<JobStatus, number> = {
   delivered: 3,
   failed: 3,
   blocked: 3,
+  cancelled: 4,
 };
 
-export type JobTone = "busy" | "attention" | "ok" | "bad";
+export type JobTone = "busy" | "attention" | "ok" | "bad" | "muted";
 
 const STATUS_TEXT: Record<JobStatus, { label: string; tone: JobTone }> = {
   queued: { label: "排隊中", tone: "busy" },
@@ -52,6 +57,7 @@ const STATUS_TEXT: Record<JobStatus, { label: string; tone: JobTone }> = {
   delivered: { label: "已交付", tone: "ok" },
   failed: { label: "失敗", tone: "bad" },
   blocked: { label: "已擋下", tone: "bad" },
+  cancelled: { label: "已解除", tone: "muted" },
 };
 
 const RUNNING_TEXT: Record<string, string> = {
@@ -74,6 +80,20 @@ export function jobLabel(job: JobView): { label: string; tone: JobTone } {
   if (job.status === "delivered" && job.stage === "archived") return { label: "已歸檔", tone: "ok" };
   if (job.status === "waitingReview" && job.approval) return { label: job.approval.label, tone: "ok" };
   return jobStatusText(job.status);
+}
+
+/** A job the bear stopped working on: it failed, the guard blocked it, or the person gave it up. */
+export const isStopped = (job: JobView): boolean => job.status === "failed" || job.status === "blocked" || job.status === "cancelled";
+
+/** Only a blocked job has 「重跑」 and 「解除」; a failed one was a crash and a cancelled one is final. */
+export const canRecover = (job: JobView | null): boolean => job?.status === "blocked";
+
+const LOG_TEXT: Record<string, string> = { blocked: "被擋下", retried: "按了重跑", cancelled: "按了解除" };
+
+/** One line of a job's log for people: what happened, and the server's own words when it gave any. */
+export function logLine(entry: JobLogEntry): string {
+  const what = LOG_TEXT[entry.kind] ?? "發生了一件事";
+  return entry.detail ? `${what}：${entry.detail}` : what;
 }
 
 /** Mirror of the server's handoff graph (HandoffGraph.cs), only to offer the buttons; the server refuses anything else. */

@@ -273,6 +273,38 @@ export async function deliverJob(
   }
 }
 
+async function postJobAction(
+  id: string,
+  action: "retry" | "cancel",
+  okMessage: string,
+  fallback: string,
+  fetchImpl: FetchLike,
+): Promise<{ ok: boolean; message: string; job?: JobView }> {
+  try {
+    const res = await fetchImpl(`/api/jobs/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+    if (res.ok) {
+      let job: JobView | undefined;
+      try {
+        job = (await res.json()) as JobView;
+      } catch {
+        job = undefined; // the same news arrives over SignalR
+      }
+      return { ok: true, message: okMessage, job };
+    }
+    return { ok: false, message: await errorMessage(res, `${fallback}（HTTP ${res.status}）。`) };
+  } catch {
+    return { ok: false, message: "連不上辦公室服務，沒有動作。" };
+  }
+}
+
+/** POST /api/jobs/{id}/retry (重跑): a blocked job goes through the spend stop and approval lock again. 202 = queued again. */
+export const retryJob = (id: string, fetchImpl: FetchLike = (i, o) => fetch(i, o)) =>
+  postJobAction(id, "retry", "已重跑，會重新檢查花費停損；上限沒調高或成本沒降，還是會被擋下。", "重跑失敗", fetchImpl);
+
+/** POST /api/jobs/{id}/cancel (解除): a blocked job is given up for good; its history stays. */
+export const cancelJob = (id: string, fetchImpl: FetchLike = (i, o) => fetch(i, o)) =>
+  postJobAction(id, "cancel", "已解除，這個工作不會再執行，歷史還留著。", "解除失敗", fetchImpl);
+
 /**
  * POST /api/jobs/{id}/approve: opens the approval lock for exactly the content the person saw (`contentHash`).
  * The server refuses (409) when the content changed since. Approving is a simulation: nothing is published.

@@ -1,3 +1,5 @@
+using VBear.Agents;
+
 namespace VBear.Host;
 
 /// <summary>Settings under <c>Studio:Jobs</c>.</summary>
@@ -14,6 +16,15 @@ public sealed class JobOptions
     /// the same speed the pictures use. Tests and demos set a number so nothing waits for a real walk.
     /// </summary>
     public int? HandoffDelayMs { get; set; }
+
+    /// <summary>How many runners may work at the same moment (one per bear at most). Default 4; a value below 1 means 1.</summary>
+    public int MaxParallel { get; set; } = Orchestrator.DefaultMaxParallel;
+
+    /// <summary>
+    /// For demos and tests only: what a bear's fake runner claims a run will cost, by bear id (<c>Studio:Jobs:FakeEstimateNtd:design-bear=5</c>).
+    /// Nothing is ever really spent; it only lets the spend stop be seen working. Not set (the default) means every estimate is 0.
+    /// </summary>
+    public Dictionary<string, decimal> FakeEstimateNtd { get; set; } = [];
 }
 
 /// <summary>Settings under <c>Studio:Guard</c>.</summary>
