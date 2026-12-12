@@ -1,6 +1,6 @@
 namespace VBear.AssetTool;
 
-public enum OverviewBackdrop { Checker, Magenta }
+public enum OverviewBackdrop { Checker, Magenta, Dark, Light }
 
 /// <summary>Contact sheet of keyed images over a checkerboard or magenta, with a tiny built-in label font.</summary>
 public static class Overview
@@ -26,6 +26,73 @@ public static class Overview
         return sheet;
     }
 
+    /// <summary>Solid #1E1E2E (the app's dark surface) and #F5F5F5 (a light page) expose fringes the checker hides.</summary>
+    public static (byte R, byte G, byte B) BackdropColor(OverviewBackdrop backdrop, int x, int y) => backdrop switch
+    {
+        OverviewBackdrop.Magenta => (255, 0, 255),
+        OverviewBackdrop.Dark => (0x1E, 0x1E, 0x2E),
+        OverviewBackdrop.Light => (0xF5, 0xF5, 0xF5),
+        _ => ((x / 16 + y / 16) & 1) == 0 ? ((byte)204, (byte)204, (byte)204) : ((byte)150, (byte)150, (byte)150),
+    };
+
+    /// <summary>
+    /// Magnified crops around the silhouette's topmost, leftmost, rightmost and bottommost opaque pixels,
+    /// one row per image, drawn over a solid backdrop (nearest-neighbour zoom so fringe pixels stay visible).
+    /// </summary>
+    public static RgbaImage ComposeEdgeCloseups(IReadOnlyList<(string Label, RgbaImage Image)> items,
+        OverviewBackdrop backdrop, int crop = 64, int zoom = 4, int gap = 6)
+    {
+        if (items.Count == 0) throw new ArgumentException("No images to lay out.", nameof(items));
+        const int cols = 4;
+        int cell = crop * zoom;
+        var sheet = new RgbaImage(cols * cell + (cols + 1) * gap, items.Count * cell + (items.Count + 1) * gap);
+        sheet.Fill(32, 32, 36);
+        for (int k = 0; k < items.Count; k++)
+        {
+            var img = items[k].Image;
+            var spots = EdgeSpots(img);
+            for (int c = 0; c < cols; c++)
+            {
+                int cx = Math.Clamp(spots[c].X - crop / 2, 0, Math.Max(0, img.Width - crop));
+                int cy = Math.Clamp(spots[c].Y - crop / 2, 0, Math.Max(0, img.Height - crop));
+                int ox = gap + c * (cell + gap), oy = gap + k * (cell + gap);
+                for (int y = 0; y < cell; y++)
+                    for (int x = 0; x < cell; x++)
+                    {
+                        var (r, g, b) = BackdropColor(backdrop, x, y);
+                        int sx = cx + x / zoom, sy = cy + y / zoom;
+                        if (sx < img.Width && sy < img.Height)
+                        {
+                            int o = img.Offset(sx, sy);
+                            double a = img.Pixels[o + 3] / 255.0;
+                            r = (byte)Math.Round(img.Pixels[o] * a + r * (1 - a));
+                            g = (byte)Math.Round(img.Pixels[o + 1] * a + g * (1 - a));
+                            b = (byte)Math.Round(img.Pixels[o + 2] * a + b * (1 - a));
+                        }
+                        sheet.Set(ox + x, oy + y, r, g, b);
+                    }
+                if (c == 0) DrawLabel(sheet, items[k].Label.ToUpperInvariant(), ox + 6, oy + 6);
+            }
+        }
+        return sheet;
+    }
+
+    private static (int X, int Y)[] EdgeSpots(RgbaImage img)
+    {
+        (int X, int Y) top = (0, int.MaxValue), left = (int.MaxValue, 0), right = (-1, 0), bottom = (0, -1);
+        for (int y = 0; y < img.Height; y++)
+            for (int x = 0; x < img.Width; x++)
+            {
+                if (img.Pixels[img.Offset(x, y) + 3] < 128) continue;
+                if (y < top.Y) top = (x, y);
+                if (y > bottom.Y) bottom = (x, y);
+                if (x < left.X) left = (x, y);
+                if (x > right.X) right = (x, y);
+            }
+        if (bottom.Y < 0) return [(0, 0), (0, 0), (0, 0), (0, 0)];
+        return [top, left, right, bottom];
+    }
+
     private static void DrawTile(RgbaImage sheet, RgbaImage img, int tx, int ty, int size, OverviewBackdrop backdrop)
     {
         double scale = Math.Max(img.Width, img.Height) / (double)size;
@@ -36,9 +103,7 @@ public static class Overview
         for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
             {
-                (byte r, byte g, byte b) = backdrop == OverviewBackdrop.Magenta
-                    ? ((byte)255, (byte)0, (byte)255)
-                    : (((x / 16 + y / 16) & 1) == 0 ? ((byte)204, (byte)204, (byte)204) : ((byte)150, (byte)150, (byte)150));
+                (byte r, byte g, byte b) = BackdropColor(backdrop, x, y);
                 if (x >= ox && x < ox + dw && y >= oy && y < oy + dh)
                 {
                     // Area average of the source box, premultiplied, then composite over the backdrop.

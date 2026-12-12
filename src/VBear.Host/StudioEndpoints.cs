@@ -57,6 +57,10 @@ public static partial class StudioEndpoints
                 return Error(415, "請用 multipart/form-data 上傳，欄位 file 放圖片。");
             if (request.ContentLength > MaxUploadRequestBytes)
                 return Error(413, "檔案超過 10 MB。");
+            // A chunked request has no Content-Length to check up front: cap what the server will read, so the answer
+            // does not depend on Kestrel's own default body limit.
+            if (request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } cap)
+                cap.MaxRequestBodySize = MaxUploadRequestBytes;
 
             IFormCollection form;
             try

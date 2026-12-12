@@ -193,6 +193,46 @@ public class CustomObjectUploadTests
         Assert.Empty(CustomFiles(host.Home));
     }
 
+    /// <summary>Sends the wrapped content with Transfer-Encoding: chunked, so the server never sees a Content-Length.</summary>
+    private sealed class ChunkedContent : HttpContent
+    {
+        private readonly HttpContent _inner;
+        public ChunkedContent(HttpContent inner)
+        {
+            _inner = inner;
+            foreach (var h in inner.Headers)
+                if (!h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) Headers.TryAddWithoutValidation(h.Key, h.Value);
+        }
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => _inner.CopyToAsync(stream);
+        protected override bool TryComputeLength(out long length) { length = -1; return false; }
+    }
+
+    [Theory]
+    [InlineData(10L * 1024 * 1024 + 1)]          // just over the picture limit
+    [InlineData(13L * 1024 * 1024)]              // over picture limit plus multipart framing
+    [InlineData(40L * 1024 * 1024)]              // past Kestrel's own default body limit too
+    public async Task A_chunked_upload_over_10_MB_is_rejected_with_413_like_a_sized_one(long pictureBytes)
+    {
+        using var host = new StudioFixture();
+        var before = await host.GetLayout();
+
+        var content = new ChunkedContent(Form(Pictures.PaddedPng(pictureBytes - Pictures.Png().Length), "big.png"));
+        Assert.Null(content.Headers.ContentLength);
+        var response = await Upload(host, content);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(await host.GetLayout()));
+        Assert.Empty(CustomFiles(host.Home));
+    }
+
+    [Fact]
+    public async Task A_chunked_upload_of_exactly_10_MB_is_still_accepted()
+    {
+        using var host = new StudioFixture();
+        var content = new ChunkedContent(Form(Pictures.PaddedPng(10L * 1024 * 1024 - Pictures.Png().Length), "limit.png"));
+        Assert.Equal(HttpStatusCode.Created, (await Upload(host, content)).StatusCode);
+    }
+
     [Fact]
     public async Task A_picture_of_exactly_10_MB_is_still_accepted()
     {

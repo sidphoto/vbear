@@ -51,6 +51,8 @@ User data lives in `$VBEAR2_HOME` (default `~/.vbear2`, never the v1 `~/.vbear`)
 
 `assets/studio/manifest.json` registers each asset id with candidate files in priority order. Every id lists `builtin/keyed/<id>.png` (cut-out art) first and `placeholder/<id>.svg` second, so dropping real art into `builtin/keyed/` replaces the placeholder on the next request, with no code change. `builtin/raw/` (unprocessed generations) is never served. Asset ids: bears `B01`–`B08` (sitting/standing pairs, see below), furniture `desk`, `sofa`, `coffee`, `charger`, `plant`. The folder is found through `Studio:AssetsRoot` or by walking up from the binary to the nearest `assets/studio/manifest.json`.
 
+`builtin/keyed/B01–B08.png` are produced from `builtin/raw/` by `dotnet run --project tools/VBear.AssetTool -c Release -- install` (provenance and sha256 in `builtin/SOURCES.md`). The `install` command writes only `keyed/` and `report.json`, refuses any keyed folder that is, contains or links into `raw/`, rejects `--low` above 65, and removes screen-colour spill from edge pixels.
+
 | Bear | id | sitting | standing |
 | --- | --- | --- | --- |
 | 剪輯熊 | `editor-bear` | `B01` | `B02` |

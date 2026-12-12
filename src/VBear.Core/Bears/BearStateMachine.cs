@@ -48,12 +48,19 @@ public sealed class BearStateMachine
     public BearState State { get; private set; }
     public DateTimeOffset Since { get; private set; }
 
+    /// <summary>For the walking states (and AtAnchor): the target object or bear, and the waypoint route. Otherwise null.</summary>
+    public string? AnchorId { get; private set; }
+    public IReadOnlyList<string>? Path { get; private set; }
+
     public static bool CanTransition(BearState from, BearState to) => Allowed[from].Contains(to);
 
     public static IReadOnlyList<BearState> NextStates(BearState from) => Allowed[from];
 
-    /// <summary>The first report for this bear: current state, no previous one.</summary>
-    public BearStateChanged Snapshot() => new(BearId, State, null, null, null, Since);
+    /// <summary>
+    /// The first report for this bear: current state and, mid-walk, where it is going, so a window that connects
+    /// part-way through a walk can place the bear on its route instead of at its desk.
+    /// </summary>
+    public BearStateChanged Snapshot() => new(BearId, State, null, AnchorId, Path, Since);
 
     public BearStateChanged Transition(BearState to, string? anchorId = null, IReadOnlyList<string>? path = null)
     {
@@ -62,7 +69,9 @@ public sealed class BearStateMachine
         State = to;
         Since = _clock.GetUtcNow();
         var walking = to is BearState.WalkingToAnchor or BearState.WalkingHandoff or BearState.AtAnchor;
-        return new BearStateChanged(BearId, to, from, walking ? anchorId : null, walking ? path : null, Since);
+        AnchorId = walking ? anchorId : null;
+        Path = walking && path is not null ? [.. path] : null;
+        return new BearStateChanged(BearId, to, from, AnchorId, Path, Since);
     }
 }
 
@@ -88,7 +97,7 @@ public sealed class BearRoster
             return [.. BearCatalog.All.Select(b =>
             {
                 var m = _machines[b.Id];
-                return new BearSummary(b.Id, b.Name, b.VColor, b.SittingAssetId, b.StandingAssetId, m.State, m.Since);
+                return new BearSummary(b.Id, b.Name, b.VColor, b.SittingAssetId, b.StandingAssetId, m.State, m.Since, m.AnchorId, m.Path);
             })];
     }
 
@@ -127,4 +136,6 @@ public sealed record BearSummary(
     string SittingAssetId,
     string StandingAssetId,
     BearState State,
-    DateTimeOffset StateSince);
+    DateTimeOffset StateSince,
+    string? AnchorId = null,
+    IReadOnlyList<string>? Path = null);

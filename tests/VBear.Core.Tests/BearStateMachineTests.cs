@@ -145,4 +145,49 @@ public class BearStateMachineTests
         foreach (var s in route) m.Transition(s);
         return m;
     }
+
+    [Fact]
+    public void A_snapshot_taken_mid_walk_carries_the_target_and_the_route()
+    {
+        var roster = new BearRoster(new TestClock(T0));
+        string[] route = ["desk-editor-bear", "hall-6", "anchor-coffee-1"];
+        roster.Transition("editor-bear", BearState.WalkingToAnchor, "coffee-1", route);
+
+        var snap = roster.Snapshots().Single(s => s.BearId == "editor-bear");
+        Assert.Equal(BearState.WalkingToAnchor, snap.State);
+        Assert.Equal("coffee-1", snap.AnchorId);
+        Assert.Equal(route, snap.Path);
+        Assert.Null(snap.FromState);
+
+        var summary = roster.Summaries().Single(s => s.Id == "editor-bear");
+        Assert.Equal("coffee-1", summary.AnchorId);
+        Assert.Equal(route, summary.Path);
+
+        // The other bears are untouched.
+        Assert.All(roster.Summaries().Where(s => s.Id != "editor-bear"), s => { Assert.Null(s.AnchorId); Assert.Null(s.Path); });
+    }
+
+    [Fact]
+    public void The_route_is_kept_at_the_anchor_and_cleared_when_the_walk_is_over()
+    {
+        var roster = new BearRoster(new TestClock(T0));
+        roster.Transition("editor-bear", BearState.WalkingToAnchor, "coffee-1", ["a", "b"]);
+        roster.Transition("editor-bear", BearState.AtAnchor, "coffee-1", ["a", "b"]);
+        Assert.Equal("coffee-1", roster.Summaries()[0].AnchorId);
+
+        roster.Transition("editor-bear", BearState.Idle);
+        Assert.Null(roster.Summaries()[0].AnchorId);
+        Assert.Null(roster.Summaries()[0].Path);
+        Assert.Null(roster.Snapshots()[0].AnchorId);
+    }
+
+    [Fact]
+    public void A_later_change_to_the_callers_list_does_not_alter_the_stored_route()
+    {
+        var roster = new BearRoster(new TestClock(T0));
+        var route = new List<string> { "a", "b" };
+        roster.Transition("editor-bear", BearState.WalkingToAnchor, "coffee-1", route);
+        route.Add("c");
+        Assert.Equal(["a", "b"], roster.Summaries()[0].Path);
+    }
 }

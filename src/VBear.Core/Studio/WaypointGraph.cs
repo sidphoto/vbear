@@ -76,12 +76,18 @@ public sealed class WaypointGraph
         return Math.Sqrt(dx * dx + dy * dy);
     }
 
-    private sealed class ByDistanceThenId : IComparer<(double Distance, string Id)>
+    /// <summary>
+    /// Distances are compared at a fixed precision (micro-cell), and only then by id. A tolerance-based "nearly equal"
+    /// test is not transitive, so a queue ordered by it could pick different routes for the same layout.
+    /// </summary>
+    public sealed class ByDistanceThenId : IComparer<(double Distance, string Id)>
     {
+        public const int Decimals = 6;
+
         public int Compare((double Distance, string Id) x, (double Distance, string Id) y)
         {
-            var d = x.Distance.CompareTo(y.Distance);
-            return Math.Abs(x.Distance - y.Distance) < 1e-9 ? string.CompareOrdinal(x.Id, y.Id) : d;
+            var d = Math.Round(x.Distance, Decimals).CompareTo(Math.Round(y.Distance, Decimals));
+            return d != 0 ? d : string.CompareOrdinal(x.Id, y.Id);
         }
     }
 }

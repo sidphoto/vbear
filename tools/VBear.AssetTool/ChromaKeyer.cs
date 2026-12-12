@@ -24,6 +24,9 @@ public sealed class KeyingOptions
     /// <summary>How many pixels from the background the soft-edge band reaches.</summary>
     public int EdgeRadius { get; set; } = 2;
 
+    /// <summary>Clamp the screen colour's dominant channel on silhouette pixels (see ChromaKeyer.Despill).</summary>
+    public bool Despill { get; set; } = true;
+
     /// <summary>Window radius used to estimate the foreground colour next to an edge pixel.</summary>
     public int SamplingRadius { get; set; } = 4;
 
@@ -149,6 +152,8 @@ public static class ChromaKeyer
             if (!zone[i])
             {
                 op[o] = px[o]; op[o + 1] = px[o + 1]; op[o + 2] = px[o + 2]; op[o + 3] = srcA;
+                // Solid pixels right at the silhouette still carry a little of the screen colour.
+                if (options.Despill && steps[i] > 0) Despill(op, o, bg);
                 continue;
             }
 
@@ -186,9 +191,28 @@ public static class ChromaKeyer
             op[o + 1] = ToByte((px[o + 1] - inv * bg.G) / a);
             op[o + 2] = ToByte((px[o + 2] - inv * bg.B) / a);
             op[o + 3] = (byte)Math.Min((int)srcA, (int)Math.Round(a * 255));
+            if (options.Despill) Despill(op, o, bg);
         }
 
         return new KeyingResult(outImg, Measure(src, outImg, dist, bg, source, spread, warnings));
+    }
+
+    /// <summary>
+    /// Suppress the screen colour on silhouette pixels: the screen's dominant channel may not exceed the
+    /// larger of the other two (blue or green rim), and for a green screen it may not fall below the
+    /// smaller of them either (the magenta rim that over-subtracting green leaves behind). The bears' fur and
+    /// outline are neutral or brown, so they are never touched; only band pixels next to the background are.
+    /// </summary>
+    private static void Despill(byte[] p, int o, Rgb bg)
+    {
+        int[] bgc = [bg.R, bg.G, bg.B];
+        int d = 0;
+        for (int c = 1; c < 3; c++) if (bgc[c] > bgc[d]) d = c;
+        int e1 = (d + 1) % 3, e2 = (d + 2) % 3;
+        if (bgc[d] - Math.Max(bgc[e1], bgc[e2]) < 60) return; // no clearly dominant channel, nothing to suppress
+        int hi = Math.Max(p[o + e1], p[o + e2]), lo = Math.Min(p[o + e1], p[o + e2]);
+        if (p[o + d] > hi) p[o + d] = (byte)hi;
+        else if (d == 1 && p[o + d] < lo) p[o + d] = (byte)lo;
     }
 
     private static byte ToByte(double v) => (byte)Math.Clamp((int)Math.Round(v), 0, 255);

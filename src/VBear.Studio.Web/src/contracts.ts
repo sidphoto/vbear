@@ -52,6 +52,9 @@ export interface BearSummary {
   standingAssetId: string;
   state: BearState;
   stateSince: string; // ISO-8601 UTC
+  /** Walking states only: where the bear is heading and the waypoint route, so a late-connecting window can place it. */
+  anchorId: string | null;
+  path: string[] | null;
 }
 
 // ---- SignalR (hub /hubs/studio, server -> client) ----

@@ -203,6 +203,43 @@ public class CustomAssetStoreTests
     }
 
     [Fact]
+    public void A_custom_folder_that_is_a_link_serves_nothing_even_if_the_files_inside_look_plain()
+    {
+        using var home = new TempHome();
+        var store = new CustomAssetStore(home.Path);
+        var elsewhere = Path.Combine(home.Path, "elsewhere");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllBytes(Path.Combine(elsewhere, "custom-bbbbbbbbbbbb.png"), FakeImages.Png());
+        Directory.CreateDirectory(Path.GetDirectoryName(store.Folder)!);
+        Directory.CreateSymbolicLink(store.Folder, elsewhere);
+
+        Assert.Null(store.Resolve("custom-bbbbbbbbbbbb"));
+    }
+
+    [Fact]
+    public void An_assets_folder_that_is_a_link_serves_nothing()
+    {
+        using var home = new TempHome();
+        var store = new CustomAssetStore(home.Path);
+        var elsewhere = Path.Combine(home.Path, "elsewhere");
+        Directory.CreateDirectory(Path.Combine(elsewhere, "custom"));
+        File.WriteAllBytes(Path.Combine(elsewhere, "custom", "custom-cccccccccccc.png"), FakeImages.Png());
+        Directory.CreateSymbolicLink(Path.Combine(home.Path, "assets"), elsewhere);
+
+        Assert.Null(store.Resolve("custom-cccccccccccc"));
+    }
+
+    [Fact]
+    public void A_real_folder_still_serves_its_pictures()
+    {
+        using var home = new TempHome();
+        var store = new CustomAssetStore(home.Path);
+        var id = store.Save(FakeImages.Png(), out _, out _);
+        Assert.NotNull(id);
+        Assert.NotNull(store.Resolve(id!));
+    }
+
+    [Fact]
     public void Discard_removes_the_file()
     {
         using var home = new TempHome();

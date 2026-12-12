@@ -13,7 +13,7 @@ export interface BearDynamic {
 }
 
 /** Fixed facts from GET /api/studio/bears. */
-export type BearInfo = Omit<BearSummary, "state" | "stateSince">;
+export type BearInfo = Omit<BearSummary, "state" | "stateSince" | "anchorId" | "path">;
 
 export interface BearsModel {
   roster: BearInfo[] | null;
@@ -76,12 +76,12 @@ export function applyBearsSnapshot(model: BearsModel, list: BearSummary[]): Bear
     const sinceMs = parseMs(b.stateSince);
     const known = dynamic[b.id];
     if (!known || sinceMs > known.sinceMs) {
-      dynamic[b.id] = { state: b.state, sinceMs, sinceIso: b.stateSince, anchorId: null, path: null };
-      // Keep walking details if the pushed event had them for the same state.
-      if (known && known.state === b.state) dynamic[b.id] = { ...dynamic[b.id], anchorId: known.anchorId, path: known.path };
+      dynamic[b.id] = { state: b.state, sinceMs, sinceIso: b.stateSince, anchorId: b.anchorId ?? null, path: b.path ?? null };
+      // An older server may not send the route; keep what a pushed event told us for the same state.
+      if (known && known.state === b.state && !b.path) dynamic[b.id] = { ...dynamic[b.id], anchorId: known.anchorId, path: known.path };
     }
   }
-  const roster: BearInfo[] = list.map(({ state: _s, stateSince: _t, ...info }) => info);
+  const roster: BearInfo[] = list.map(({ state: _s, stateSince: _t, anchorId: _a, path: _p, ...info }) => info);
   return { ...model, roster, dynamic };
 }
 

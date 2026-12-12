@@ -148,4 +148,26 @@ public class WaypointGraphBuilderTests
         Assert.Contains(wps, w => w.Id == "anchor-a");
         Assert.Contains(wps, w => w.Id.StartsWith("hall-"));
     }
+
+    [Fact]
+    public void Queue_order_is_transitive_for_distances_that_differ_by_float_noise()
+    {
+        // A "nearly equal within 1e-9, then by id" rule is not transitive: x ~ y and y ~ z by id, yet x < z by distance.
+        (double Distance, string Id) x = (0, "z"), y = (8e-10, "m"), z = (1.6e-9, "a");
+        var cmp = new WaypointGraph.ByDistanceThenId();
+        var sorted = new[] { x, y, z }.Order(cmp).Select(t => t.Id).ToArray();
+        foreach (var perm in new[] { new[] { x, y, z }, new[] { z, y, x }, new[] { y, z, x }, new[] { x, z, y } })
+            Assert.Equal(sorted, perm.Order(cmp).Select(t => t.Id).ToArray());
+        Assert.Equal(["a", "m", "z"], sorted);               // all three tie at the fixed precision, so ids decide
+        Assert.True(cmp.Compare(x, y) > 0 && cmp.Compare(y, z) > 0 && cmp.Compare(x, z) > 0);
+    }
+
+    [Fact]
+    public void Distances_that_differ_beyond_the_fixed_precision_are_ordered_by_distance_not_id()
+    {
+        var cmp = new WaypointGraph.ByDistanceThenId();
+        Assert.True(cmp.Compare((1.000000, "z"), (1.000002, "a")) < 0);
+        Assert.True(cmp.Compare((1.000002, "a"), (1.000000, "z")) > 0);
+        Assert.Equal(0, cmp.Compare((2.5, "same"), (2.5, "same")));
+    }
 }

@@ -38,6 +38,9 @@ public sealed partial class CustomAssetStore(string home)
     public ResolvedAsset? Resolve(string assetId)
     {
         if (!IsCustomId(assetId)) return null;
+        // Checking the file for a link is not enough: if assets/ or assets/custom/ itself became a link, every file
+        // below it looks like a plain file but lives somewhere else. Pictures are only served from the real folder.
+        if (!FolderIsReal()) return null;
         foreach (var ext in new[] { ".png", ".webp" })
         {
             var path = Path.Combine(Folder, assetId + ext);
@@ -50,6 +53,17 @@ public sealed partial class CustomAssetStore(string home)
                 return new ResolvedAsset(path, info.ContentType);
         }
         return null;
+    }
+
+    /// <summary>False when <c>assets/custom</c> or its parent <c>assets</c> (below the home folder) is a link or a reparse point.</summary>
+    private bool FolderIsReal()
+    {
+        var custom = new DirectoryInfo(Folder);
+        if (!custom.Exists || custom.LinkTarget is not null) return false;
+        var assets = custom.Parent;
+        return assets is { Exists: true } && assets.LinkTarget is null
+            && (assets.Attributes & FileAttributes.ReparsePoint) == 0
+            && (custom.Attributes & FileAttributes.ReparsePoint) == 0;
     }
 
     /// <summary>Removes a stored picture (used when the layout could not be saved after the upload).</summary>

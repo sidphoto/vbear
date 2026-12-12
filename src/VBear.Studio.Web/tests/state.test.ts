@@ -21,6 +21,8 @@ const summary = (id: string, state: BearSummary["state"], offsetSec: number): Be
   standingAssetId: "B02",
   state,
   stateSince: iso(offsetSec),
+  anchorId: null,
+  path: null,
 });
 
 const ev = (
@@ -99,4 +101,24 @@ test("layout revisions only move forward", () => {
   assert.equal(newerLayout(a, { revision: 2, id: "old" }), a);
   const b = { revision: 4, id: "b" };
   assert.equal(newerLayout(a, b), b);
+});
+
+test("a window that connects mid-walk gets the route from the REST snapshot, not a bear at its desk", () => {
+  const walking: BearSummary = {
+    ...summary("a", "walkingToAnchor", -2),
+    anchorId: "coffee-1",
+    path: ["desk-a", "hall-6", "anchor-coffee-1"],
+  };
+  const m = applyBearsSnapshot(emptyBearsModel(), [walking]);
+  const view = bearViews(m, T0)![0];
+  assert.equal(view.state, "walkingToAnchor");
+  assert.equal(view.anchorId, "coffee-1");
+  assert.deepEqual(view.path, ["desk-a", "hall-6", "anchor-coffee-1"]);
+});
+
+test("a snapshot without a route (older server) keeps the route a pushed event already gave for the same state", () => {
+  let m = emptyBearsModel();
+  m = applyBearEvent(m, { ...ev("a", "walkingToAnchor", 1, "coffee-1"), path: ["x", "y"] }, T0);
+  m = applyBearsSnapshot(m, [summary("a", "walkingToAnchor", 1)]);
+  assert.deepEqual(bearViews(m, T0)![0].path, ["x", "y"]);
 });

@@ -66,6 +66,14 @@
 - 整窗截圖（docs/evidence/，Photino 視窗，暫存 VBEAR2_HOME）：p1d-normal.png（HUD 三格未知、自製咖啡機在場）、p1d-walk-1-start.png／p1d-walk-2-midway.png／p1d-walk-3-arrived.png（圖文熊走去「自製咖啡機」三個畫格，重開 App 後拍）。範例圖 p1d-sample-coffee-machine.png（Python 自繪的 256×256 PNG）。編輯模式（含上傳表單、物件標籤）p1d-edit-browser.png 是**瀏覽器整頁**截圖，不是 Photino 視窗：背景自動化被另一條工作占用，沒辦法點視窗內的「編輯佈局」。
 - 誠實註記：(1) 檔案選擇器無法在 Photino 自動化，上傳用 curl（REST）驗證，瀏覽器表單只驗了拒收 SVG 的訊息；(2) REST 的 bears 快照沒有 path，中途連線的視窗會先把小熊畫在座位，下個事件才修正；(3) 閒置站位與坐下公式差 0.5 格；(4) 小熊圖不翻面（衣服號碼是圖的一部分，翻了會變鏡像字），只做上下晃動；(5) 自訂物件圖沒有文字標籤（內建圖的標籤是圖內的字），名稱只在編輯模式標籤顯示。
 
+### P1-f 實作結果（2026-12-12，審查員第 1 輪 PASS）
+- B01～B08 真圖入庫：`assets/studio/builtin/raw/B01–B08.png`（B02 由 `raw/candidates/B02-c2.png` **複製**，候選檔留在原處且不入版控）→ `keyed/B01–B08.png`（全部 1024×1024、各 ≤1 MB，沒有縮圖）。來源、sha256、底色、審查紀錄見 `assets/studio/builtin/SOURCES.md`；美術續作 B09～B16 的規格在 `docs/ART-B09-B16.md`。
+- 去背工具新增 `install` 子命令（`dotnet run --project tools/VBear.AssetTool -c Release -- install`）：只寫 `keyed/` 與 `report.json`，絕不寫 `raw/`（`keyed` 與 `raw` 相同、巢狀或經由連結指向 raw 一律拒絕）；B01、B03–B08 底色 `#0047BB`，B02 `@auto`；`--low 60`，≥66 一律拒絕（B06 最小不透明距離 65.7，所以上限訂 65）；`--review` 產生深色 #1E1E2E／淺色 #F5F5F5 總覽與邊緣放大圖。另加去色溢（despill）：只對邊緣帶與半透明像素動手，避免殘留藍／綠邊。
+- 驗收圖（docs/evidence/）：p1f-overview-dark.png、p1f-overview-light.png（八張在兩種底色）、p1f-edges-dark.png、p1f-edges-light.png（邊緣 ×4 放大），p1f-report.json（最小距離、封閉區域數、損失的光暈像素=0）。封閉區域：B01 1、B03 1、B07 2，其餘 0。
+- 整窗截圖（Photino 視窗，暫存 VBEAR2_HOME）：p1f-normal.png（一般模式）、p1f-states-working-review-handoff.png（工作中、等待審核、交接中）、p1f-states-walking-atanchor.png（前往休息點、休息中）、p1f-sitting-closeup.png（坐姿對位放大，由整窗截圖裁切）。前端 CSS 未改：坐姿小熊落在工位椅子位置、站姿小熊腳底在格線基準，目測對位正常。
+- P1-d 審查四項建議已併入，各有測試：(a) `WaypointGraph.ByDistanceThenId` 先把距離固定 6 位小數再比，距離相同才比 Id（具遞移性）；(b) `CustomAssetStore.Resolve` 先檢查 `assets/custom` 與其上層 `assets` 不是連結／reparse point；(c) 上傳端點明確設定 `MaxRequestBodySize`，分塊（chunked）超過 10 MB 一律 413；(d) `BearStateMachine` 保存目前 anchorId／path，`Snapshot()` 與 REST 的 bears 快照都帶出，中途連線的視窗可直接畫在路線上（P1-d 註記 (2) 已解決）。
+- 誠實註記：(1) B02 去背後邊緣仍有約 1 px 的淺灰邊與少數綠色小點，放大才看得到，沒有藍／綠光暈；(2) (c) 的測試在改程式前就通過（原本行為已是 413），測試用來固定行為、防止退步，並非先紅後綠；(3) 小熊在整窗截圖裡比桌子小（站姿約桌高一半多），這是圖本身比例，沒有縮放調整；(4) 編輯模式沒有重拍整窗圖（P1-f 沒改編輯模式）；(5) 走路中途畫格沒有重拍（P1-d 的 p1d-walk-*.png 是佔位圖版本）。
+
 ### 2026-12-12 首次 push 前的歷史去個資（董事長以卡片核准，只推 `v2-csharp-studio` 一次）
 - 原因：docs/INVENTORY-P0.md 第 13～15 行含本機絕對路徑（家目錄下的帳號名），推上公開倉庫前改成 `~/` 開頭：`~/.local/bin/node`、`~/.local/bin/npm`、`~/.hermes/node/bin/pnpm`。其他內容一律不變。
 - 做法：從根 commit 起用 `git filter-branch --index-filter` 只改這個檔案的這三行；改寫前後 tree 比對（`git diff backup/pre-scrub-20261212 HEAD --stat`）只有這個檔案、3 行。
@@ -94,8 +102,8 @@
 | P1-e | 去背工具（build 腳本，RGB 距離 ≤60 邊緣填色、整張圖處理）＋試驗報告 | 2026-12-12 審查員第 1 輪 PASS；B02 綠底可去背，不需為去背重生 |
 | P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 2026-12-12 審查員第 1 輪 PASS |
 | P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 2026-12-12 審查員第 1 輪 PASS |
-| P1-f | B01～B08 真圖替換佔位圖（去背、入庫、整窗截圖）；併入 P1-d 審查的四項非必修建議 | 2026-12-12 派工 |
-| P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 待開 |
+| P1-f | B01～B08 真圖替換佔位圖（去背、入庫、整窗截圖）；併入 P1-d 審查的四項非必修建議 | 2026-12-12 審查員第 1 輪 PASS |
+| P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 2026-12-12 派工 |
 | P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 待開 |
 
 ## Phase 2～4：未開始

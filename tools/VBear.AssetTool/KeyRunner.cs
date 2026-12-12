@@ -136,6 +136,7 @@ public static class KeyRunner
         LowThreshold = o.LowThreshold,
         HighThreshold = o.HighThreshold,
         EdgeRadius = o.EdgeRadius,
-        SamplingRadius = o.SamplingRadius
+        SamplingRadius = o.SamplingRadius,
+        Despill = o.Despill
     };
 }

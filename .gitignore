@@ -6,3 +6,7 @@ dist/
 .DS_Store
 *.tsbuildinfo
 artifacts/
+
+# Built-in art: candidates and preview JPGs stay local (kept on disk, never committed)
+assets/studio/builtin/raw/candidates/
+assets/studio/builtin/raw/*.jpg
