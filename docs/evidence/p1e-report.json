@@ -1,0 +1,194 @@
+{
+  "tool": "VBear.AssetTool key",
+  "parameters": {
+    "defaultBackground": "#0047BB",
+    "estimateBackground": false,
+    "low": 60,
+    "high": 140,
+    "edgeRadius": 2,
+    "samplingRadius": 4
+  },
+  "files": [
+    {
+      "input": "B01.png",
+      "output": "B01.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0047BB",
+        "backgroundSource": "default",
+        "transparentRatio": 0.7049,
+        "partialRatio": 0.0037,
+        "opaqueRatio": 0.2913,
+        "backgroundRegions": 2,
+        "enclosedBackgroundRegions": 1,
+        "enclosedBackgroundPixels": 486,
+        "largestEnclosedRegionPixels": 486,
+        "minDistanceOfOpaquePixels": 101.6,
+        "glowPixels": 691,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    },
+    {
+      "input": "B03.png",
+      "output": "B03.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0047BB",
+        "backgroundSource": "default",
+        "transparentRatio": 0.7083,
+        "partialRatio": 0.004,
+        "opaqueRatio": 0.2877,
+        "backgroundRegions": 2,
+        "enclosedBackgroundRegions": 1,
+        "enclosedBackgroundPixels": 69,
+        "largestEnclosedRegionPixels": 69,
+        "minDistanceOfOpaquePixels": 119.9,
+        "glowPixels": 4498,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    },
+    {
+      "input": "B04.png",
+      "output": "B04.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0047BB",
+        "backgroundSource": "default",
+        "transparentRatio": 0.6975,
+        "partialRatio": 0.0032,
+        "opaqueRatio": 0.2993,
+        "backgroundRegions": 1,
+        "enclosedBackgroundRegions": 0,
+        "enclosedBackgroundPixels": 0,
+        "largestEnclosedRegionPixels": 0,
+        "minDistanceOfOpaquePixels": 127.1,
+        "glowPixels": 7453,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    },
+    {
+      "input": "B05.png",
+      "output": "B05.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0047BB",
+        "backgroundSource": "default",
+        "transparentRatio": 0.7277,
+        "partialRatio": 0.0033,
+        "opaqueRatio": 0.2689,
+        "backgroundRegions": 1,
+        "enclosedBackgroundRegions": 0,
+        "enclosedBackgroundPixels": 0,
+        "largestEnclosedRegionPixels": 0,
+        "minDistanceOfOpaquePixels": 79.2,
+        "glowPixels": 3103,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    },
+    {
+      "input": "B06.png",
+      "output": "B06.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0047BB",
+        "backgroundSource": "default",
+        "transparentRatio": 0.7321,
+        "partialRatio": 0.0029,
+        "opaqueRatio": 0.265,
+        "backgroundRegions": 1,
+        "enclosedBackgroundRegions": 0,
+        "enclosedBackgroundPixels": 0,
+        "largestEnclosedRegionPixels": 0,
+        "minDistanceOfOpaquePixels": 65.7,
+        "glowPixels": 2520,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    },
+    {
+      "input": "B07.png",
+      "output": "B07.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0047BB",
+        "backgroundSource": "default",
+        "transparentRatio": 0.7116,
+        "partialRatio": 0.0037,
+        "opaqueRatio": 0.2847,
+        "backgroundRegions": 3,
+        "enclosedBackgroundRegions": 2,
+        "enclosedBackgroundPixels": 784,
+        "largestEnclosedRegionPixels": 761,
+        "minDistanceOfOpaquePixels": 71.6,
+        "glowPixels": 3244,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    },
+    {
+      "input": "B08.png",
+      "output": "B08.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0047BB",
+        "backgroundSource": "default",
+        "transparentRatio": 0.6992,
+        "partialRatio": 0.0034,
+        "opaqueRatio": 0.2975,
+        "backgroundRegions": 1,
+        "enclosedBackgroundRegions": 0,
+        "enclosedBackgroundPixels": 0,
+        "largestEnclosedRegionPixels": 0,
+        "minDistanceOfOpaquePixels": 99.9,
+        "glowPixels": 1481,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    },
+    {
+      "input": "B02-c2.png",
+      "output": "B02-c2.png",
+      "width": 1024,
+      "height": 1024,
+      "stats": {
+        "backgroundHex": "#0CFA04",
+        "backgroundSource": "corners",
+        "cornerSpread": 4.123105625617661,
+        "transparentRatio": 0.7731,
+        "partialRatio": 0.002,
+        "opaqueRatio": 0.2248,
+        "backgroundRegions": 1,
+        "enclosedBackgroundRegions": 0,
+        "enclosedBackgroundPixels": 0,
+        "largestEnclosedRegionPixels": 0,
+        "minDistanceOfOpaquePixels": 102.7,
+        "glowPixels": 1270,
+        "glowPixelsLost": 0,
+        "glowHoleHint": false,
+        "warnings": []
+      }
+    }
+  ],
+  "overviews": [
+    "overview-checker.png",
+    "overview-magenta.png"
+  ]
+}

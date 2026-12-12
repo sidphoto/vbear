@@ -43,6 +43,12 @@
 - P1-a 兩項小修已併入。整窗截圖：docs/evidence/p1b-bears.png。
 - 已知取捨：熊的初始狀態在「用戶端連線時」逐隻推送（開機當下沒有用戶端可收）；佈局移動不檢查物件重疊（只檢查網格邊界）。
 
+### P1-e 實作結果（2026-12-12，審查員第 1 輪 PASS）
+- `tools/VBear.AssetTool`（BCL 自寫 PNG 讀寫）全圖逐像素 RGB 距離去背：<=60 透明、邊緣帶 alpha 漸變＋去藍溢色、底色可設或取四角估計。用法與演算法見 docs/ASSET-PIPELINE.md。
+- raw/ 實跑（唯讀，sha256 前後相同，見 docs/evidence/p1e-raw-sha256.txt）：B01、B03–B08 七張＋B02-c2（auto 底色）全部乾淨，沒有藍邊、V 字完整；候選 17 張只有 B06-c1 的 V 字尖端被挖掉 6 px。
+- 總覽圖：docs/evidence/p1e-overview-checker.png、p1e-overview-magenta.png、p1e-candidates-magenta.png；摘要 docs/evidence/p1e-report.json。
+- B02 結論：可去背（綠底 #0CFA04 用 `@auto`，V 字與毛邊完整），不需為去背重生；是否為統一底色重生由美術線決定。
+
 ### 2026-12-12 董事長指示：架構先做、趕工；程式與美術分兩條線並行
 - 程式線不等小黑熊圖：角色先用佔位圖（B01–B08 同檔名、透明底 PNG），真圖去背後直接替換。
 - 美術線（CEO 馬斯克安排、YT 專案負責人在 Flow 生圖）：B01、B03、B06、B07、B08 第一輪通過；B05 換較佳候選；B04 重生中；底色藍幕 #0047BB，畫風照 B02-c2；B02（綠底）要不要重生等去背試驗結果。素材在 assets/studio/builtin/raw/，尚未 commit，程式線不動 assets/ 既有檔案。
@@ -51,8 +57,8 @@
 | 單號 | 內容 | 狀態 |
 | --- | --- | --- |
 | P1-b | 核心契約：角色/狀態機/辦公室物件模型、studio-layout.json 儲存、REST + SignalR 事件、佔位圖與 manifest；P1-a 小修 | 2026-12-12 審查員第 1 輪 PASS |
-| P1-e | 去背工具（build 腳本，RGB 距離 ≤60 邊緣填色、整張圖處理）＋試驗報告 | 2026-12-12 派工 |
-| P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 待開 |
+| P1-e | 去背工具（build 腳本，RGB 距離 ≤60 邊緣填色、整張圖處理）＋試驗報告 | 2026-12-12 審查員第 1 輪 PASS；B02 綠底可去背，不需為去背重生 |
+| P1-c | 前端 2D 辦公室：24×14 網格、物件與小黑熊渲染、拖曳擺放並保存、即時狀態 | 2026-12-12 派工 |
 | P1-d | 自訂物件上傳（PNG/WebP，含互動錨點）、Waypoint 尋路與待機行為、頂部 HUD | 待開 |
 | P2-a | VBear.Mcp：Editkin 探測（路徑/版本/tools/list）與 MCP 用戶端介面、降級 | 待開 |
 | P2-b | 拖檔投餵管線：Job/Artifact 模型、Orchestrator 骨架、剪輯工作台外框 | 待開 |
