@@ -69,8 +69,8 @@
 ### P1-f 實作結果（2026-12-12，審查員第 1 輪 PASS）
 - B01～B08 真圖入庫：`assets/studio/builtin/raw/B01–B08.png`（B02 由 `raw/candidates/B02-c2.png` **複製**，候選檔留在原處且不入版控）→ `keyed/B01–B08.png`（全部 1024×1024、各 ≤1 MB，沒有縮圖）。來源、sha256、底色、審查紀錄見 `assets/studio/builtin/SOURCES.md`；美術續作 B09～B16 的規格在 `docs/ART-B09-B16.md`。
 - 去背工具新增 `install` 子命令（`dotnet run --project tools/VBear.AssetTool -c Release -- install`）：只寫 `keyed/` 與 `report.json`，絕不寫 `raw/`（`keyed` 與 `raw` 相同、巢狀或經由連結指向 raw 一律拒絕）；B01、B03–B08 底色 `#0047BB`，B02 `@auto`；`--low 60`，≥66 一律拒絕（B06 最小不透明距離 65.7，所以上限訂 65）；`--review` 產生深色 #1E1E2E／淺色 #F5F5F5 總覽與邊緣放大圖。另加去色溢（despill）：只對邊緣帶與半透明像素動手，避免殘留藍／綠邊。
-- 驗收圖（docs/evidence/）：p1f-overview-dark.png、p1f-overview-light.png（八張在兩種底色）、p1f-edges-dark.png、p1f-edges-light.png（邊緣 ×4 放大），p1f-report.json（最小距離、封閉區域數、損失的光暈像素=0）。封閉區域：B01 1、B03 1、B07 2，其餘 0。
-- 整窗截圖（Photino 視窗，暫存 VBEAR2_HOME）：p1f-normal.png（一般模式）、p1f-states-working-review-handoff.png（工作中、等待審核、交接中）、p1f-states-walking-atanchor.png（前往休息點、休息中）、p1f-sitting-closeup.png（坐姿對位放大，由整窗截圖裁切）。前端 CSS 未改：坐姿小熊落在工位椅子位置、站姿小熊腳底在格線基準，目測對位正常。
+- 驗收圖（docs/evidence/）：p1f-overview-dark.png、p1f-overview-light.png（八張在兩種底色）、p1f-edges-dark.png、p1f-edges-light.png（邊緣 ×4 放大），p1f-report.json（最小距離、封閉區域數、損失的光暈像素=0）。封閉區域：B01 1、B03 1、B07 2，其餘 0。（上列特寫截圖只存在本機，不入庫：熊圖本身）
+- 整窗截圖（Photino 視窗，暫存 VBEAR2_HOME）：p1f-normal.png（一般模式）、p1f-states-working-review-handoff.png（工作中、等待審核、交接中）、p1f-states-walking-atanchor.png（前往休息點、休息中）、p1f-sitting-closeup.png（坐姿對位放大，由整窗截圖裁切）。前端 CSS 未改：坐姿小熊落在工位椅子位置、站姿小熊腳底在格線基準，目測對位正常。（上列特寫截圖只存在本機，不入庫：熊圖本身）
 - P1-d 審查四項建議已併入，各有測試：(a) `WaypointGraph.ByDistanceThenId` 先把距離固定 6 位小數再比，距離相同才比 Id（具遞移性）；(b) `CustomAssetStore.Resolve` 先檢查 `assets/custom` 與其上層 `assets` 不是連結／reparse point；(c) 上傳端點明確設定 `MaxRequestBodySize`，分塊（chunked）超過 10 MB 一律 413；(d) `BearStateMachine` 保存目前 anchorId／path，`Snapshot()` 與 REST 的 bears 快照都帶出，中途連線的視窗可直接畫在路線上（P1-d 註記 (2) 已解決）。
 - 誠實註記：(1) B02 去背後邊緣仍有約 1 px 的淺灰邊與少數綠色小點，放大才看得到，沒有藍／綠光暈；(2) (c) 的測試在改程式前就通過（原本行為已是 413），測試用來固定行為、防止退步，並非先紅後綠；(3) 小熊在整窗截圖裡比桌子小（站姿約桌高一半多），這是圖本身比例，沒有縮放調整；(4) 編輯模式沒有重拍整窗圖（P1-f 沒改編輯模式）；(5) 走路中途畫格沒有重拍（P1-d 的 p1d-walk-*.png 是佔位圖版本）。
 
@@ -220,7 +220,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 文件：ARCHITECTURE 新增 P4-d 一節，並寫明「下游只能以精確檔名 `publish-plan.json` 判斷已核准，不得讀檔內 `status` 欄位；`publish-plan.revoked-*` 一律視為作廢」（P4-b 審查建議）。
 - 測試：xunit 新增 `RealRunnerTests`（25 個，含 Theory 展開）：預設只用假執行器且不去找 Editkin；real 模式缺／0／負預估一律拒絕且內層沒被執行；有預估時把預估交給花費停損；找不到 Editkin → 拒絕並說明不改用假執行器；dry-run 用假 `IMcpClient` 計數：Initialize／ListTools／CallTool／工廠建立皆 0 次，只留 `dry-run-plan.json`；Editkin 握手只 1 次 Initialize＋1 次 ListTools、0 次 CallTool；整個 App 下 fake／real／dry-run／未知模式的端到端與 `/api/runners`。前端 `npm test` 新增 5。
 - 實機（Photino，整窗截圖，自己看過）：`docs/evidence/p4d-1-runner-disabled-badge.png`（預設「真實執行器：停用」）、`p4d-4-dryrun-badge-plan-job.png`、`p4d-5-dryrun-workbench-plan-link.png`（dry-run 黃燈、計畫檔連結）。這台電腦有裝 Editkin，但「還沒產生 Agent 啟動資料」，所以燈號是「未知」。
-- **Finder 拖檔：這次沒有成功（誠實記錄）**。開了 Finder 視窗（資料夾 `/tmp/vb2-p4d/drop`，內有 demo.mp4），VBear 視窗在另一個螢幕；用 `mcp__computer__drag` 試了三次：背景模式 2 次（座標換算修正後第 2 次落點正確）、前景模式 1 次（會移動實體滑鼠）。Finder 的檔案有被點選（`p4d-3-finder-file-selected-after-drag.png`），但沒有產生真正的拖放工作階段，放開後 VBear 沒收到任何上傳（`GET /api/jobs` 為 `[]`，`p4d-2-finder-drag-attempt-no-drop.png`）。原因判斷：自動化送的是合成滑鼠事件，不會讓 Finder 啟動 macOS 的拖放工作階段。**沒有用 curl 假冒**。P2-b 起前端的 drop 處理只有以程式送事件和 curl 上傳驗證過；真人 Finder 拖入仍未驗證，需要董事長手動拖一次確認。
+- **Finder 拖檔：這次沒有成功（誠實記錄）**。開了 Finder 視窗（資料夾 `/tmp/vb2-p4d/drop`，內有 demo.mp4），VBear 視窗在另一個螢幕；用 `mcp__computer__drag` 試了三次：背景模式 2 次（座標換算修正後第 2 次落點正確）、前景模式 1 次（會移動實體滑鼠）。Finder 的檔案有被點選（`p4d-3-finder-file-selected-after-drag.png`，**只存在本機，不入庫：畫面含個人資訊**），但沒有產生真正的拖放工作階段，放開後 VBear 沒收到任何上傳（`GET /api/jobs` 為 `[]`，`p4d-2-finder-drag-attempt-no-drop.png`）。原因判斷：自動化送的是合成滑鼠事件，不會讓 Finder 啟動 macOS 的拖放工作階段。**沒有用 curl 假冒**。P2-b 起前端的 drop 處理只有以程式送事件和 curl 上傳驗證過；真人 Finder 拖入仍未驗證，需要董事長手動拖一次確認。
 - 已知限制：(1) 沒有任何真實執行器可以真的跑（Editkin 流程未做），real 模式對剪輯熊永遠拒絕；(2) 費用預估是設定值，不是量測值；(3) 只有剪輯熊有真實執行器位置；(4) P4-c 審查的選用建議「輸出資料夾上層 symlink 檢查」沒做（macOS 暫存資料夾本來就在 symlink 後，會誤擋）；「檔案大小剛好等於上限」現況就是拒絕（`>=`），不用改；(5) dry-run 計畫檔會跟著交接成為下一隻熊繼承的檔案；(6) Finder 拖檔未能自動化驗證（見上）。
 
 ### P4-e 實作結果（2026-12-12；審查員第 1 輪 PASS 後本機 commit `a51154a0351061034c08ad938bac5358d890c987`；基底 954733a）
@@ -229,7 +229,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 待機姿勢：熊在 Coffee／Lounge／Charge 錨點上（`atAnchor`，不是走動中）時畫 B09／B10／B11，不論是哪一隻熊；名牌（`.bear-name`，底色＝該熊的角色色）在這三種姿勢下放大並加白框，整窗截圖看得到是誰。其餘狀態維持原本站姿／坐姿。`placement.ts` 新增 `idlePoseFor`。
 - 整合測試：real 模式 Blocked → `/retry` 仍 Blocked（紀錄多一筆、不扣款、花費 0）→ `/cancel` 變 Cancelled → 再重跑 409。順手把一個既有不穩的測試（`Reporting_visibility_over_the_hub…` 固定等 300 ms）改成輪詢最多 5 秒（只改測試）。
 - 測試：`dotnet build` 0 警告 0 錯誤；xunit AssetTool 62、Core 183、Data 110、Host 283、Mcp 43（共 681，P4-d 為 676）；`dotnet test VBear.sln` 整個方案連跑 3 次（其中 1 次 `--blame-hang-timeout 60s`）全過、無掛死；`npm test` 102；`npm run build` 成功。
-- 整窗截圖（Photino，自己看過）：`docs/evidence/p4e-office-all-objects.png`（五種真物件都看得到）、`p4e-office-idle-anchors.png`（三隻熊分別在充電座／沙發／咖啡機，名牌清楚）；去背檢視：`p4e-keyed-overview-dark.png`、`p4e-keyed-overview-light.png`、`p4e-keyed-edges-dark.png`、`p4e-keyed-edges-light.png`。
+- 整窗截圖（Photino，自己看過）：`docs/evidence/p4e-office-all-objects.png`（五種真物件都看得到）、`p4e-office-idle-anchors.png`（三隻熊分別在充電座／沙發／咖啡機，名牌清楚）；去背檢視：`p4e-keyed-overview-dark.png`、`p4e-keyed-overview-light.png`、`p4e-keyed-edges-dark.png`、`p4e-keyed-edges-light.png`。（上列特寫截圖只存在本機，不入庫：熊圖本身）
 - 已知限制：(1) 第一批 B05（79.2）、B06（65.7）、B07（71.6）最小距離低於 80，是先前已接受的，這次沒動；(2) B10 手機機身與 B15 深灰藍是真實美術顏色，距離分別 115／118，不是殘留；(3) 熊在錨點時咖啡機／充電座會被熊部分遮住（要看清楚物件請看 all-objects 那張）；(4) 錨點待機姿勢是前端依「在錨點」判斷，後端沒有新的狀態；(5) 截圖用縮短的 `Studio__IdleWanderSeconds`／`AnchorDwellSeconds` 讓熊走到錨點，是測試用設定，不改預設值。
 
 ### P4-f 實作結果（2026-12-12；只 stage、未 commit，待審查員；基底 a51154a）
@@ -239,6 +239,30 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 測試：Core 新增 3 個（咖啡機／充電座的熊離開物件、沙發維持原位、舊佈局腳點不超過倒數第二列）、AssetTool 新增 7 個展開測試；xunit AssetTool 69、Core 187、Data 110、Host 283、Mcp 43（共 692，P4-e 為 681）；`dotnet test VBear.sln` 整個方案連跑 3 次（其中 1 次 `--blame-hang-timeout 60s`）全過；`npm test` 102；`npm run build` 成功；`dotnet build` 0 警告 0 錯誤。
 - 截圖（自己看過）：Photino 整窗＝`p4f-before-anchors-covered.png`（改前：預設時間，咖啡機與充電座被熊蓋住）、`p4f-idle-default-1.png`（同一張，改前預設時間實看）、`p4f-after-anchors-clear.png`（改後：三隻熊在三個錨點，咖啡機與充電座完整可見，名牌在地板內；這張為了少等用縮短的 `IdleWanderSeconds=2`、`AnchorDwellSeconds=900`，視窗在高解析螢幕上，所以尺寸不同）、`p4f-idle-default-2.png`（改後、預設時間，啟動約 52 秒時，視窗被縮小成 714×471）；網頁截圖（無頭瀏覽器開 localhost，不是 Photino）＝`p4f-web-objects-clear.png`（五種物件全部清楚可見）。
 - 已知限制：(1) 熊剛抵達錨點、B09 圖第一次載入時，曾有一次截圖中熊短暫看不到（只剩名牌與氣泡），下一張就正常；沒有加預載，原因判斷為首次載入的瞬間；(2) 舊佈局不會自動搬（見上）；(3) 站位氣泡「休息中」仍會蓋到物件下緣一小部分；(4) 前後比較的視窗尺寸不同；(5) 預設等待只量了兩次。
+
+### P4-g 熊圖移出版控（2026-12-12；只 stage、未 commit，待審查員；基底為改寫後的 `e013ab9`）
+- 董事長 2026-12-12 16:12 決定：熊圖不公開，只推程式。改寫 `9fae559..HEAD` 這 13 個本機 commit（`9fae559` 與遠端都沒動），讓 `assets/studio/builtin/raw/` 與 `keyed/*.png` 不出現在任何 commit；`refs/original` 已清掉；改寫前的狀態在本機分支 `backup/pre-asset-scrub-20261212`（指向 `dd1d5df`，只在本機）。
+- **本檔前面各節寫的 hash 都是改寫前的**，對照如下（舊 → 新）：
+  - `1bbf125` → `2ebffe3`
+  - `d56f392` → `5f673c3`
+  - `6d12ee3` → `05306f7`
+  - `06e0418` → `2c31830`
+  - `dc8858b` → `3f2d0c8`
+  - `2b43147` → `9d06abe`
+  - `fcf3b2b` → `50bce96`
+  - `3158edf` → `4993865`
+  - `654b50c` → `3aa7a80`
+  - `8a817af` → `52bc377`
+  - `954733a` → `38f4c07`
+  - `a51154a` → `231f90f`
+  - `dd1d5df` → `e013ab9`
+- `.gitignore`：`builtin/raw/`、`builtin/review/`、`builtin/keyed/*.png|jpg|jpeg|webp` 不進版控；`SOURCES.md` 與 `keyed/report.json`（純文字紀錄）留在版控。
+- 沒有圖的環境（全新 clone）：`manifest.json` 的候選清單第二順位是 `placeholder/*.svg`，host 自動退回佔位圖（已實測：`/api/studio/assets/B01` 回 `image/svg+xml`）。
+- 測試：`BuiltinAssetsTests` 需要真圖的 5 個改標 `[LocalArtFact]`（沒圖時顯示「略過」，不是假通過）；新增 1 個用合成圖跑完整 16 筆 `BuiltinInstaller.Install` 的測試。其餘測試本來就用暫存資料夾與合成圖。
+- 本機圖檔逐一核對 sha256（123 個檔，含 candidates 與 review）與改寫前一致；另存一份在 `~/vbear-asset-safekeep-20261212/`（請勿刪除）。
+- 第二次改寫（同日）：`docs/evidence/p4d-3-finder-file-selected-after-drag.png`（Finder 側欄含帳號名與電腦名）也移出尚未推的歷史，只留在本機並已 `.gitignore`；第三次改寫（同日）：`p1f-edges-*`、`p1f-overview-*`、`p1f-sitting-closeup`、`p4e-keyed-edges-*`、`p4e-keyed-overview-*` 這 9 張特寫截圖（等於公開熊圖本身）也移出尚未推的歷史，只留在本機並已 `.gitignore`。上表是三次改寫後的最終 hash。
+- 仍在歷史裡的熊圖：`9fae559` 以前就已公開的 `docs/evidence/p1e-candidates-magenta.png`、`p1e-overview-checker.png`、`p1e-overview-magenta.png` 含真熊圖（遠端已有，不在這張單的改寫範圍）；其他含熊圖的截圖清單見回報。
+- 不穩定測試已修正：`HudAndBehaviourTests.Reporting_visibility_over_the_hub_is_tracked_and_forgotten_on_disconnect` 在整套測試裡偶發失敗（`StartAsync()` 之後立刻斷言 `AnyVisible`，伺服器端 `OnConnectedAsync` 還沒登記）。改成輪詢最多 5 秒等 `ConnectedCount == 1` 再斷言；斷線後等 `ConnectedCount == 0` 也改用同一個 `WaitUntil` 輔助方法。只改測試，不改產品程式。另一個同類的不穩點：`JobEndpointTests.Publish_work_stops_at_the_lock_and_only_a_matching_hash_from_our_own_page_opens_it` 最後一行 `guardEvents.Count >= 3` 在 HTTP 回應後立刻斷言，但 `StudioNotifier` 送出 GuardBlocked 不等待，客戶端稍後才收到；改成先用 `Eventually` 等（只改測試）。第三個：`EndToEndTests.The_media_pipeline_runs_end_to_end_and_stops_at_the_human_approval_before_anything_is_published` 只等到「handoff support-bear>archive」就檢查順序，但「job support-bear delivered」是另一則推播、可能晚一點才到；補一個 `Settled(tape, "job support-bear delivered")`（只改測試）。
 
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。

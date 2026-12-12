@@ -4,10 +4,39 @@ using VBear.AssetTool;
 
 namespace VBear.AssetTool.Tests;
 
-/// <summary>Checks the committed built-in art against assets/studio/builtin/SOURCES.md.</summary>
+/// <summary>
+/// Runs a test only when the local-only built-in bear art (raw/ and keyed/ PNGs, never committed) is on this disk.
+/// On a fresh clone it shows up as skipped, not as passed.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class LocalArtFactAttribute : FactAttribute
+{
+    public LocalArtFactAttribute()
+    {
+        if (!BuiltinAssetsTests.LocalArtPresent())
+            Skip = "the built-in bear PNGs are local-only (not in git); this machine does not have them";
+    }
+}
+
+/// <summary>
+/// Checks assets/studio/builtin/SOURCES.md and the manifest (both committed), plus the install pipeline on synthetic
+/// pictures. The tests marked <see cref="LocalArtFactAttribute"/> additionally check the real, uncommitted art.
+/// </summary>
 public sealed class BuiltinAssetsTests
 {
     private sealed record Row(string Id, string Raw, string RawSha, string Keyed, string KeyedSha, int Width, int Height);
+
+    /// <summary>True when every raw and keyed PNG that SOURCES.md lists exists locally.</summary>
+    internal static bool LocalArtPresent()
+    {
+        try
+        {
+            var rows = ReadSources();
+            return rows.Count > 0 && rows.All(r =>
+                File.Exists(Path.Combine(BuiltinDir(), r.Raw)) && File.Exists(Path.Combine(BuiltinDir(), r.Keyed)));
+        }
+        catch { return false; }
+    }
 
     private static string BuiltinDir()
     {
@@ -45,14 +74,14 @@ public sealed class BuiltinAssetsTests
         ["B12"] = "desk", ["B13"] = "sofa", ["B14"] = "coffee", ["B15"] = "charger", ["B16"] = "plant",
     };
 
-    [Fact]
+    [LocalArtFact]
     public void RawFilesMatchTheirRecordedSha256()
     {
         foreach (var r in ReadSources())
             Assert.Equal(r.RawSha, Sha(Path.Combine(BuiltinDir(), r.Raw)));
     }
 
-    [Fact]
+    [LocalArtFact]
     public void B02RawIsTheCopyOfTheApprovedCandidateWhenTheCandidateIsPresent()
     {
         var candidate = Path.Combine(BuiltinDir(), "raw", "candidates", "B02-c2.png"); // local only, never committed
@@ -60,7 +89,7 @@ public sealed class BuiltinAssetsTests
         Assert.Equal(Sha(candidate), Sha(Path.Combine(BuiltinDir(), "raw", "B02.png")));
     }
 
-    [Fact]
+    [LocalArtFact]
     public void KeyedFilesAreValidPngsWithTransparentCornersAndTheRecordedHashAndSize()
     {
         foreach (var r in ReadSources())
@@ -76,7 +105,7 @@ public sealed class BuiltinAssetsTests
         }
     }
 
-    [Fact]
+    [LocalArtFact]
     public void KeyedFilesAreReproducibleFromRaw()
     {
         var tmp = Path.Combine(Path.GetTempPath(), "vb2-repro-" + Guid.NewGuid().ToString("N"));
@@ -126,7 +155,7 @@ public sealed class BuiltinAssetsTests
             Assert.Equal($"builtin/keyed/{id}.png", byId[id][0]);
     }
 
-    [Fact]
+    [LocalArtFact]
     public void SecondBatchKeepsAtLeast80FromTheScreenColourAndHasNoBlueFringe()
     {
         // report.json is what the installer measured; B01～B08 are the first batch and keep their own limits.
@@ -150,5 +179,38 @@ public sealed class BuiltinAssetsTests
             Assert.True(fringe == 0, $"{id}: {fringe} blue fringe pixels");
             Assert.True(opaqueBlue <= (id == "B10" ? 5 : 0), $"{id}: {opaqueBlue} strongly blue pixels");
         }
+    }
+
+    [Fact]
+    public void InstallingSyntheticPicturesProducesAllSixteenKeyedFilesWithoutAnyRealArt()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "vb2-synth-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(tmp, "raw"));
+            foreach (var e in BuiltinInstaller.DefaultEntries)
+            {
+                var bg = e.Background.Equals("auto", StringComparison.OrdinalIgnoreCase) ? new Rgb(12, 250, 4) : Rgb.Parse(e.Background);
+                var img = new RgbaImage(64, 64);
+                img.Fill(bg.R, bg.G, bg.B);
+                for (int y = 16; y < 48; y++)
+                    for (int x = 16; x < 48; x++) img.Set(x, y, 90, 60, 40);   // a flat brown block stands in for the art
+                PngCodec.WriteFile(Path.Combine(tmp, "raw", e.Id + ".png"), img);
+            }
+            var result = BuiltinInstaller.Install(tmp, BuiltinInstaller.DefaultEntries, new KeyingOptions());
+            Assert.Equal(Enumerable.Range(1, 16).Select(i => $"B{i:00}"), result.Files.Select(f => f.Id));
+            foreach (var f in result.Files)
+            {
+                var path = Path.Combine(tmp, "keyed", f.Id + ".png");
+                Assert.Equal(f.KeyedSha256, Sha(path));
+                var img = PngCodec.ReadFile(path);
+                Assert.Equal((64, 64), (img.Width, img.Height));
+                Assert.Equal(0, img.Get(0, 0).A);
+                Assert.Equal(255, img.Get(32, 32).A);
+                Assert.True(f.Stats.MinDistanceOfOpaquePixels >= 80, $"{f.Id} min distance");
+            }
+            Assert.True(File.Exists(Path.Combine(tmp, "keyed", "report.json")));
+        }
+        finally { try { Directory.Delete(tmp, true); } catch { /* best effort */ } }
     }
 }

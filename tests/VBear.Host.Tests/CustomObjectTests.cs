@@ -350,6 +350,13 @@ public class HudAndBehaviourTests
         Assert.Null(hud.Metrics[1].Source);
     }
 
+    /// <summary>Polls up to 5 seconds for something the server does asynchronously; the caller asserts afterwards.</summary>
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (!condition() && DateTime.UtcNow < until) await Task.Delay(25);
+    }
+
     [Fact]
     public async Task Reporting_visibility_over_the_hub_is_tracked_and_forgotten_on_disconnect()
     {
@@ -358,6 +365,9 @@ public class HudAndBehaviourTests
         await using (var connection = host.Connect())
         {
             await connection.StartAsync();
+            // StartAsync returns once the handshake is done; the hub's OnConnectedAsync can still be running on the server.
+            await WaitUntil(() => visibility.ConnectedCount == 1);
+            Assert.Equal(1, visibility.ConnectedCount);
             Assert.True(visibility.AnyVisible);                  // visible until the page says otherwise
 
             await connection.InvokeAsync("ReportVisibility", false);
@@ -368,8 +378,7 @@ public class HudAndBehaviourTests
             Assert.True(visibility.AnyVisible);
         }
         // The server notices the disconnect asynchronously; under a loaded machine a fixed 300 ms is not always enough.
-        var until = DateTime.UtcNow.AddSeconds(5);
-        while (visibility.ConnectedCount != 0 && DateTime.UtcNow < until) await Task.Delay(25);
+        await WaitUntil(() => visibility.ConnectedCount == 0);
         Assert.Equal(0, visibility.ConnectedCount);
         Assert.False(visibility.AnyVisible);
     }

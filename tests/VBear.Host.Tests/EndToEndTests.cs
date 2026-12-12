@@ -175,6 +175,7 @@ public class EndToEndTests
         Assert.Equal(["design-bear", "publish-bear", "support-bear", "archive"], closed.History.Select(h => h.To));
         Assert.All(closed.History, h => Assert.Equal("human", h.ApprovedBy));
         await Settled(tape, "handoff support-bear>archive");
+        await Settled(tape, "job support-bear delivered");   // pushed separately from the handoff line, so it can land a moment later
 
         // The pushes came in the order the story happened (other lines may sit between these).
         AssertInOrder(tape.Lines,

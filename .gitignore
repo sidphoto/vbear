@@ -7,6 +7,26 @@ dist/
 *.tsbuildinfo
 artifacts/
 
-# Built-in art: candidates and preview JPGs stay local (kept on disk, never committed)
-assets/studio/builtin/raw/candidates/
-assets/studio/builtin/raw/*.jpg
+# Built-in bear art is NOT published: every image under builtin/ stays on the local disk only.
+# SOURCES.md and keyed/report.json (text metadata) remain tracked. Without the images the
+# program falls back to placeholder/*.svg (see assets/studio/manifest.json).
+assets/studio/builtin/raw/
+assets/studio/builtin/review/
+assets/studio/builtin/keyed/*.png
+assets/studio/builtin/keyed/*.jpg
+assets/studio/builtin/keyed/*.jpeg
+assets/studio/builtin/keyed/*.webp
+
+# Screenshot that shows personal info (Finder sidebar with the account and computer name): kept on disk only
+docs/evidence/p4d-3-finder-file-selected-after-drag.png
+
+# Close-up screenshots that show the bear art itself (kept on disk only, never committed)
+docs/evidence/p1f-edges-dark.png
+docs/evidence/p1f-edges-light.png
+docs/evidence/p1f-overview-dark.png
+docs/evidence/p1f-overview-light.png
+docs/evidence/p1f-sitting-closeup.png
+docs/evidence/p4e-keyed-edges-dark.png
+docs/evidence/p4e-keyed-edges-light.png
+docs/evidence/p4e-keyed-overview-dark.png
+docs/evidence/p4e-keyed-overview-light.png

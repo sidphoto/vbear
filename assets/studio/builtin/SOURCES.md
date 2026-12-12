@@ -3,6 +3,8 @@
 這份檔案由寫入者在 P1-f 產生（B09～B16 於 P4-e 補上），`VBear.Core`／Host 不讀它；`tests/VBear.AssetTool.Tests/BuiltinAssetsTests.cs` 會逐列核對 sha256 與尺寸。
 改了任何 raw 或 keyed，必須重跑 `install` 並同步更新這張表，否則測試會失敗。
 
+> **圖檔不在版控內。** `raw/`、`keyed/*.png`、`review/` 只放在本機（見 `.gitignore`），不推到遠端。沒有這些圖的環境（例如全新 clone）會自動退回 `assets/studio/placeholder/*.svg`；此時 `BuiltinAssetsTests` 裡需要真圖的測試會標示為「略過」，其餘用合成圖驗證 install 流程。這張表與 `keyed/report.json` 是留在版控裡的文字紀錄。
+
 ## 重現方式
 
 ```sh
@@ -43,7 +45,7 @@ dotnet run --project tools/VBear.AssetTool -c Release -- install
 - B04：採新版（負責人記錄的審查通過版本 e1b7a5e59c41）。
 - B05：採新版（負責人記錄的審查通過版本 875f9c28be7c）。
 - P1-f 去背成品的視覺檢查：深底 #1E1E2E、淺底 #F5F5F5 總覽與邊緣放大圖由寫入者自己看過，路徑見 docs/STATE.md 的 P1-f 小節。
-- B09～B16（第二批，P4-e）：負責人轉述 CEO 已確認過審；原圖 sha256 開頭與派工單所列相符（B09 ec9109b7、B10 ef54e692、B11 6f935607、B12 f402af9b、B13 1d3c30ec、B14 7dc030b1、B15 cc7fb7ee、B16 1df0efd2）。寫入者的去背檢查：全部 8 張最小保留距離 ≥ 80、沒有半透明藍邊（藍色主導像素 ≤ 6）、深底／淺底總覽與邊緣放大圖都自己看過，圖在 docs/evidence/p4e-keyed-*.png。B10 手機機身是淺藍灰（距藍幕 115）、B15 充電座機身是深石板藍（距藍幕 118），是原圖本來的顏色，不是殘留。
+- B09～B16（第二批，P4-e）：負責人轉述 CEO 已確認過審；原圖 sha256 開頭與派工單所列相符（B09 ec9109b7、B10 ef54e692、B11 6f935607、B12 f402af9b、B13 1d3c30ec、B14 7dc030b1、B15 cc7fb7ee、B16 1df0efd2）。寫入者的去背檢查：全部 8 張最小保留距離 ≥ 80、沒有半透明藍邊（藍色主導像素 ≤ 6）、深底／淺底總覽與邊緣放大圖都自己看過，圖在 docs/evidence/p4e-keyed-*.png（只存在本機，不入庫：熊圖本身）。B10 手機機身是淺藍灰（距藍幕 115）、B15 充電座機身是深石板藍（距藍幕 118），是原圖本來的顏色，不是殘留。
 - B09～B11 是四隻熊共用的待機圖（V 字白色），程式用名牌（職能色）標出是哪一隻熊。
 
 ## 不入庫

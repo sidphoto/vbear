@@ -396,7 +396,9 @@ public class JobEndpointTests
         var still = await Get(fx, job.Id);
         Assert.Equal(JobStatus.AwaitingApproval, still.Status);
         Assert.False(File.Exists(Path.Combine(OutputDir(fx, job.Id), ApprovalGate.PlanName)));
-        lock (guardEvents) Assert.True(guardEvents.Count >= 3); // each refused hash is announced as well
+        // each refused hash is announced as well; the notifier sends without awaiting, so the client hears them a moment later
+        await Eventually(() => Task.FromResult(Count(guardEvents) >= 3));
+        Assert.True(Count(guardEvents) >= 3);
     }
 
     [Fact]
@@ -908,6 +910,8 @@ public class JobEndpointTests
         var root = Path.Combine(fx.Home, "jobs");
         return Directory.Exists(root) ? Directory.GetFileSystemEntries(root) : [];
     }
+
+    private static int Count(List<GuardBlocked> events) { lock (events) return events.Count; }
 
     private static async Task Eventually(Func<Task<bool>> condition)
     {
