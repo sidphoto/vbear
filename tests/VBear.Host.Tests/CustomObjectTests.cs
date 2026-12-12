@@ -367,7 +367,9 @@ public class HudAndBehaviourTests
             await connection.InvokeAsync("ReportVisibility", true);
             Assert.True(visibility.AnyVisible);
         }
-        await Task.Delay(300);
+        // The server notices the disconnect asynchronously; under a loaded machine a fixed 300 ms is not always enough.
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (visibility.ConnectedCount != 0 && DateTime.UtcNow < until) await Task.Delay(25);
         Assert.Equal(0, visibility.ConnectedCount);
         Assert.False(visibility.AnyVisible);
     }

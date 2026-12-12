@@ -182,7 +182,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 ### 待決／可清理（刪任何東西都要先列清單，經負責人交 CEO 轉董事長同意）
 - `src/VBear.Agents/FakePassThroughRunner.cs`：P3-c 起不再接進正式流程，保留當測試替身（相關測試照舊，不改名、不刪）。是否刪除，P3-d 收尾時由負責人一併提出，同意前不動。（負責人 2026-12-12 13:42 決定）
 
-## Phase 4：進行中（P4-a 已本機 commit `3158edf`；P4-b 已本機 commit `654b50c`；P4-c 已本機 commit `8a817af`；P4-d 已實作、只 stage、待審查員）
+## Phase 4：進行中（P4-a 已本機 commit `3158edf`；P4-b 已本機 commit `654b50c`；P4-c 已本機 commit `8a817af`；P4-d 已本機 commit `954733a`；P4-e 已實作、只 stage、待審查員）
 
 ### P4-a 實作結果（2026-12-12；審查員第 2 輪 PASS，本機 commit；基底 fcf3b2b）
 - 多工作並行：`Orchestrator` 每隻熊一條處理線（Channel＋worker），不同熊同時做不同工作、同熊排隊、同一份工作仍依 HandoffGraph 一步一步走；並行上限 `Studio:Jobs:MaxParallel`（預設 4，夾在 1–64）。`HandoffChoreographer` 改成以 jobId 記路程並加出發閘門，兩份交接同時進行互不覆蓋。
@@ -212,7 +212,7 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 實機：這台有 ffmpeg（`/opt/homebrew/bin/ffmpeg`，`ffmpeg version 8.1.2`），Photino 視窗裡真的取到影格（640×360 的 testsrc2 影片，第 1 秒）。整窗截圖（自己看過）：`docs/evidence/p4c-1-real-frame-ffmpeg.png`（真影格＋「影片畫面（ffmpeg）」標籤＋版本）、`p4c-2-placeholder-with-reason.png`（把 `FfmpegPath` 設成不存在的路徑，退回佔位圖並顯示原因）。
 - 已知限制：(1) 只「偵測」本機 ffmpeg，沒有的話永遠是佔位圖，不會安裝；(2) 只取一張，固定第 1 秒（太短取第 0 秒），不挑「好看」的畫格；(3) 每份圖文工作各啟動一次 ffmpeg（先 `-version` 再取影格）；(4) 影格縮到最寬 720，不裁切（封面框改成 `object-fit: contain`，直式影片上下左右會有黑邊，佔位圖在方框裡也變成置中縮放）；(5) 佔位圖的原因文字會含設定的路徑（本機資訊，只在本機顯示）；(6) `design-cover.json` 會跟著交接成為發布熊繼承的檔案；(7) 沒做 Windows 的 ffmpeg 偵測（只找類 Unix 路徑；Windows 靠 PATH 或設定路徑，沒實測）；(8) 逾時殺行程樹用 `Kill(entireProcessTree)`，沒有另測孫行程；(9) 截圖的上傳與交付用 curl。
 
-### P4-d 實作結果（2026-12-12；只 stage、未 commit，待審查員；基底 8a817af）
+### P4-d 實作結果（2026-12-12；審查員第 1 輪 PASS 後本機 commit `954733a6e1ac7d713477fb7a1d27cca8a9c9894b`；基底 8a817af）
 - 真實執行器的介面與登記（預設完全不啟用）：`Studio:Runners:Mode` = `fake`（預設；空值或看不懂的值也是 fake，並在狀態列出問題）／`dryrun`／`real`。`VBear.Agents/Real/`：`IRealRunner`、`RealModeRunner`（閘門：執行器沒準備好、沒設費用預估、預估 ≤ 0 → 全部列為拒絕原因）、`DryRunRunner`（只寫 `dry-run-plan.json`，`externalCalls: 0`，費用 0，不碰任何外部工具）。`IAgentRunner.RefuseReason`（預設 null）在費用預估之前被問；有拒絕原因（或丟例外）→ 工作 `Blocked` 並寫原因、不保留花費額度、不啟動任何東西；其後的花費停損預留與核准鎖維持 P4-a 原樣。
 - 費用預估：real 模式用 `Studio:Runners:EstimateNtd:<bearId>`（文字，讀不懂＝沒設，並在狀態回報）；缺或 0 一律拒絕，不得用假值。
 - Editkin：`EditkinEditorRunner` 只透過既有 `IEditkinLocator`／`IEditkinPreflight`（→ `IMcpClient`），不內嵌原始碼。**找不到 Editkin 時的行為（已明確選定）：拒絕執行並寫原因，不退回假執行器**。找到了也還是拒絕（真實剪輯流程還沒做）；其 `RunAsync` 若被呼叫，只做唯讀握手（initialize＋tools/list），絕不 tools/call，然後丟「尚未實作」。設計熊／發布熊／客服熊沒有真實執行器，一律維持假執行器，狀態如實顯示。
@@ -222,6 +222,15 @@ P1-a～P1-f、P2-a、P2-b 都已過審查員並本機 commit（P1 系列與 P2-a
 - 實機（Photino，整窗截圖，自己看過）：`docs/evidence/p4d-1-runner-disabled-badge.png`（預設「真實執行器：停用」）、`p4d-4-dryrun-badge-plan-job.png`、`p4d-5-dryrun-workbench-plan-link.png`（dry-run 黃燈、計畫檔連結）。這台電腦有裝 Editkin，但「還沒產生 Agent 啟動資料」，所以燈號是「未知」。
 - **Finder 拖檔：這次沒有成功（誠實記錄）**。開了 Finder 視窗（資料夾 `/tmp/vb2-p4d/drop`，內有 demo.mp4），VBear 視窗在另一個螢幕；用 `mcp__computer__drag` 試了三次：背景模式 2 次（座標換算修正後第 2 次落點正確）、前景模式 1 次（會移動實體滑鼠）。Finder 的檔案有被點選（`p4d-3-finder-file-selected-after-drag.png`），但沒有產生真正的拖放工作階段，放開後 VBear 沒收到任何上傳（`GET /api/jobs` 為 `[]`，`p4d-2-finder-drag-attempt-no-drop.png`）。原因判斷：自動化送的是合成滑鼠事件，不會讓 Finder 啟動 macOS 的拖放工作階段。**沒有用 curl 假冒**。P2-b 起前端的 drop 處理只有以程式送事件和 curl 上傳驗證過；真人 Finder 拖入仍未驗證，需要董事長手動拖一次確認。
 - 已知限制：(1) 沒有任何真實執行器可以真的跑（Editkin 流程未做），real 模式對剪輯熊永遠拒絕；(2) 費用預估是設定值，不是量測值；(3) 只有剪輯熊有真實執行器位置；(4) P4-c 審查的選用建議「輸出資料夾上層 symlink 檢查」沒做（macOS 暫存資料夾本來就在 symlink 後，會誤擋）；「檔案大小剛好等於上限」現況就是拒絕（`>=`），不用改；(5) dry-run 計畫檔會跟著交接成為下一隻熊繼承的檔案；(6) Finder 拖檔未能自動化驗證（見上）。
+
+### P4-e 實作結果（2026-12-12；只 stage、未 commit，待審查員；基底 954733a）
+- 第二批真圖 B09–B16 入庫（同 B01–B08 做法：`raw/` 唯讀、`keyed/` 由 `tools/VBear.AssetTool install` 產生、`keyed/report.json`、`SOURCES.md` 逐列 sha256）。B09 喝咖啡熊、B10 滑手機熊、B11 充電熊（四隻熊通用待機姿勢）；B12 工位桌＝desk、B13 沙發＝sofa、B14 咖啡機＝coffee、B15 充電座＝charger、B16 盆栽＝plant。`manifest.json` 這五個物件的第一候選改成 keyed PNG，原佔位 SVG 保留當退路；B09–B11 同樣「keyed 優先、佔位 SVG 退路」。
+- 去背：背景 #0047BB。B10、B11、B12、B16 的深色輪廓線之間有窄縫，預設門檻會留下藍邊，所以 `InstallEntry` 新增單檔 `Low`（上限 90，超過在寫任何檔之前就拒絕），這四張用 85；其他維持全域預設。每張最小保留距離（report.json）：B09 117.3、B10 100.3、B11 102.7、B12 102.5、B13 140.0、B14 110.5、B15 96.0、B16 86.3，全部 ≥ 80；封閉背景殘留區：B09 0、B10 0、B11 3、B12 7、B13 0、B14 0、B15 0、B16 10（逐一放大看過，都是真實的透空縫隙，沒有藍色殘留）。深／淺底總覽與邊緣放大圖已看過。
+- 待機姿勢：熊在 Coffee／Lounge／Charge 錨點上（`atAnchor`，不是走動中）時畫 B09／B10／B11，不論是哪一隻熊；名牌（`.bear-name`，底色＝該熊的角色色）在這三種姿勢下放大並加白框，整窗截圖看得到是誰。其餘狀態維持原本站姿／坐姿。`placement.ts` 新增 `idlePoseFor`。
+- 整合測試：real 模式 Blocked → `/retry` 仍 Blocked（紀錄多一筆、不扣款、花費 0）→ `/cancel` 變 Cancelled → 再重跑 409。順手把一個既有不穩的測試（`Reporting_visibility_over_the_hub…` 固定等 300 ms）改成輪詢最多 5 秒（只改測試）。
+- 測試：`dotnet build` 0 警告 0 錯誤；xunit AssetTool 62、Core 183、Data 110、Host 283、Mcp 43（共 681，P4-d 為 676）；`dotnet test VBear.sln` 整個方案連跑 3 次（其中 1 次 `--blame-hang-timeout 60s`）全過、無掛死；`npm test` 102；`npm run build` 成功。
+- 整窗截圖（Photino，自己看過）：`docs/evidence/p4e-office-all-objects.png`（五種真物件都看得到）、`p4e-office-idle-anchors.png`（三隻熊分別在充電座／沙發／咖啡機，名牌清楚）；去背檢視：`p4e-keyed-overview-dark.png`、`p4e-keyed-overview-light.png`、`p4e-keyed-edges-dark.png`、`p4e-keyed-edges-light.png`。
+- 已知限制：(1) 第一批 B05（79.2）、B06（65.7）、B07（71.6）最小距離低於 80，是先前已接受的，這次沒動；(2) B10 手機機身與 B15 深灰藍是真實美術顏色，距離分別 115／118，不是殘留；(3) 熊在錨點時咖啡機／充電座會被熊部分遮住（要看清楚物件請看 all-objects 那張）；(4) 錨點待機姿勢是前端依「在錨點」判斷，後端沒有新的狀態；(5) 截圖用縮短的 `Studio__IdleWanderSeconds`／`AnchorDwellSeconds` 讓熊走到錨點，是測試用設定，不改預設值。
 
 ## Phase 4 待辦
 - sidphoto/vbear 改成私人（private）。董事長 2026-12-09 23:30 決定：先維持公開，等 VBear 2.0 換成主線時再改。到 Phase 4 時由負責人交回 CEO 馬斯克，請董事長再確認；VBear 專案 bot 不自行更改 GitHub 設定。

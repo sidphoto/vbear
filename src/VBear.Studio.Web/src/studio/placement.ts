@@ -86,6 +86,26 @@ export function placeBear(
   };
 }
 
+/** The shared idle pictures (B09～B11): the same bear drawing for any bear, told apart by the name tag. */
+const IDLE_POSE_BY_BEHAVIOR: Partial<Record<StudioObject["behavior"], { assetId: string; label: string }>> = {
+  coffee: { assetId: "B09", label: "喝咖啡" },
+  lounge: { assetId: "B10", label: "滑手機" },
+  charge: { assetId: "B11", label: "充電" },
+};
+
+/**
+ * The shared idle picture for a bear resting at a coffee, lounge or charge anchor, or null (it then uses its own
+ * standing picture). Only a bear that has arrived (`atAnchor`) gets it; a walking bear still walks as itself.
+ */
+export function idlePoseFor(
+  layout: StudioLayout,
+  bear: { state: BearState; anchorId: string | null },
+): { assetId: string; label: string } | null {
+  if (bear.state !== "atAnchor" || !bear.anchorId) return null;
+  const anchor = layout.objects.find((o) => o.id === bear.anchorId);
+  return (anchor && IDLE_POSE_BY_BEHAVIOR[anchor.behavior]) || null;
+}
+
 const isBlocking = (o: { kind: StudioObject["kind"] }) => o.kind === "workstation" || o.kind === "interactiveAnchor";
 
 /**

@@ -34,10 +34,16 @@ public sealed class BuiltinAssetsTests
     private static string Sha(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
 
     [Fact]
-    public void SourcesListsExactlyB01ToB08()
+    public void SourcesListsExactlyB01ToB16()
     {
-        Assert.Equal(Enumerable.Range(1, 8).Select(i => $"B0{i}"), ReadSources().Select(r => r.Id));
+        Assert.Equal(Enumerable.Range(1, 16).Select(i => $"B{i:00}"), ReadSources().Select(r => r.Id));
     }
+
+    // The five office objects keep their layout asset ids; the manifest points each at its B12～B16 picture.
+    private static readonly Dictionary<string, string> PlaceholderOf = new()
+    {
+        ["B12"] = "desk", ["B13"] = "sofa", ["B14"] = "coffee", ["B15"] = "charger", ["B16"] = "plant",
+    };
 
     [Fact]
     public void RawFilesMatchTheirRecordedSha256()
@@ -93,8 +99,56 @@ public sealed class BuiltinAssetsTests
         foreach (var r in ReadSources())
         {
             var keyedAt = manifest.IndexOf($"builtin/{r.Keyed}", StringComparison.Ordinal);
-            var placeholderAt = manifest.IndexOf($"placeholder/{r.Id}.svg", StringComparison.Ordinal);
+            var placeholder = PlaceholderOf.TryGetValue(r.Id, out var name) ? name : r.Id;
+            var placeholderAt = manifest.IndexOf($"placeholder/{placeholder}.svg", StringComparison.Ordinal);
             Assert.True(keyedAt >= 0 && placeholderAt > keyedAt, $"{r.Id} manifest order");
+        }
+    }
+
+    [Fact]
+    public void EveryManifestPlaceholderExistsAndOfficeObjectsAndIdleBearsUseTheSecondBatch()
+    {
+        var assets = Path.GetFullPath(Path.Combine(BuiltinDir(), ".."));
+        var manifest = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(assets, "manifest.json")));
+        var byId = manifest.RootElement.GetProperty("assets").EnumerateArray()
+            .ToDictionary(a => a.GetProperty("id").GetString()!,
+                a => a.GetProperty("candidates").EnumerateArray().Select(c => c.GetString()!).ToArray());
+        foreach (var (id, candidates) in byId)
+        {
+            Assert.Equal(2, candidates.Length);
+            Assert.StartsWith("builtin/keyed/", candidates[0]);
+            Assert.StartsWith("placeholder/", candidates[1]);
+            Assert.True(File.Exists(Path.Combine(assets, candidates[1])), $"{id}: missing placeholder {candidates[1]}");
+        }
+        foreach (var (picture, id) in PlaceholderOf)
+            Assert.Equal($"builtin/keyed/{picture}.png", byId[id][0]);
+        foreach (var id in new[] { "B09", "B10", "B11" })
+            Assert.Equal($"builtin/keyed/{id}.png", byId[id][0]);
+    }
+
+    [Fact]
+    public void SecondBatchKeepsAtLeast80FromTheScreenColourAndHasNoBlueFringe()
+    {
+        // report.json is what the installer measured; B01～B08 are the first batch and keep their own limits.
+        using var report = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(BuiltinDir(), "keyed", "report.json")));
+        var files = report.RootElement.GetProperty("files").EnumerateArray().ToDictionary(f => f.GetProperty("id").GetString()!);
+        foreach (var id in Enumerable.Range(9, 8).Select(i => $"B{i:00}"))
+            Assert.True(files[id].GetProperty("stats").GetProperty("minDistanceOfOpaquePixels").GetDouble() >= 80, $"{id} min distance");
+        // Measured on the pixels themselves. A fringe is a soft-edge pixel that leans blue like the screen: none may exist.
+        // A fully opaque pixel that is strongly blue is the artwork's own colour; only B10's phone body has a few (b-max(r,g) = 49).
+        foreach (var id in Enumerable.Range(9, 8).Select(i => $"B{i:00}"))
+        {
+            var img = PngCodec.ReadFile(Path.Combine(BuiltinDir(), "keyed", id + ".png"));
+            int fringe = 0, opaqueBlue = 0;
+            for (int i = 0; i < img.Width * img.Height; i++)
+            {
+                int r = img.Pixels[i * 4], g = img.Pixels[i * 4 + 1], b = img.Pixels[i * 4 + 2], a = img.Pixels[i * 4 + 3];
+                int lean = b - Math.Max(r, g);
+                if (a is > 20 and < 255 && lean > 25) fringe++;
+                if (a > 20 && lean > 45) opaqueBlue++;
+            }
+            Assert.True(fringe == 0, $"{id}: {fringe} blue fringe pixels");
+            Assert.True(opaqueBlue <= (id == "B10" ? 5 : 0), $"{id}: {opaqueBlue} strongly blue pixels");
         }
     }
 }

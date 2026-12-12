@@ -124,6 +124,28 @@ public sealed class BuiltinInstallerTests : IDisposable
     }
 
     [Fact]
+    public void APerFileLowIsRecordedAndOnlyAppliesToThatFile()
+    {
+        MakeRaw("B01", KeyingOptions.DefaultBackground);
+        MakeRaw("B10", KeyingOptions.DefaultBackground);
+        var result = BuiltinInstaller.Install(_root, [new("B01", "#0047BB"), new("B10", "#0047BB", Low: 85)], new KeyingOptions());
+        Assert.Equal(60, result.Files[0].Low);
+        Assert.Equal(85, result.Files[1].Low);
+        Assert.Equal(60, result.Parameters.Low);
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(_root, "keyed", "report.json")));
+        Assert.Equal(85, doc.RootElement.GetProperty("files")[1].GetProperty("low").GetDouble());
+    }
+
+    [Fact]
+    public void APerFileLowAboveTheEntryCapIsRefusedBeforeAnythingIsWritten()
+    {
+        MakeRaw("B10", KeyingOptions.DefaultBackground);
+        Assert.Throws<ArgumentException>(() =>
+            BuiltinInstaller.Install(_root, [new("B10", "#0047BB", Low: BuiltinInstaller.MaxEntryLowThreshold + 1)], new KeyingOptions()));
+        Assert.False(Directory.Exists(Path.Combine(_root, "keyed")));
+    }
+
+    [Fact]
     public void MissingRawFileFailsBeforeAnythingIsWritten()
     {
         MakeRaw("B01", KeyingOptions.DefaultBackground);

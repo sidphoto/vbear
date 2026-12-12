@@ -4,8 +4,12 @@ using System.Text.RegularExpressions;
 
 namespace VBear.AssetTool;
 
-/// <summary>One built-in image to install: its id and the background colour of its raw file.</summary>
-public sealed record InstallEntry(string Id, string Background, double? High = null);
+/// <summary>
+/// One built-in image to install: its id and the background colour of its raw file. <c>High</c> and <c>Low</c> override
+/// the global thresholds for this file only (the report records them); <c>Low</c> is capped at
+/// <see cref="BuiltinInstaller.MaxEntryLowThreshold"/> and exists for narrow blue gaps between dark outlines.
+/// </summary>
+public sealed record InstallEntry(string Id, string Background, double? High = null, double? Low = null);
 
 public sealed class InstallResult
 {
@@ -39,15 +43,23 @@ public sealed class InstalledFile
 /// </summary>
 public static class BuiltinInstaller
 {
-    /// <summary>B02 is green screen, everything else is the Flow blue screen.</summary>
+    /// <summary>B02 is green screen, everything else (B01, B03～B16) is the Flow blue screen.</summary>
     public static readonly IReadOnlyList<InstallEntry> DefaultEntries =
     [
         new("B01", "#0047BB"), new("B02", "auto", 300), new("B03", "#0047BB"), new("B04", "#0047BB"),
         new("B05", "#0047BB"), new("B06", "#0047BB"), new("B07", "#0047BB"), new("B08", "#0047BB"),
+        // Second batch (P4-e): three shared idle poses and five office objects, all on the Flow blue screen.
+        new("B09", "#0047BB"), new("B10", "#0047BB", Low: 85), new("B11", "#0047BB", Low: 85), new("B12", "#0047BB", Low: 85),
+        new("B13", "#0047BB"), new("B14", "#0047BB"), new("B15", "#0047BB"), new("B16", "#0047BB", Low: 85),
     ];
 
     /// <summary>Raising the key distance to 66 or more starts eating the dark fur (B06 has pixels at 65.7).</summary>
     public const double MaxLowThreshold = 65;
+    /// <summary>
+    /// A per-file <c>Low</c> may go higher, but only for pictures whose subject has no colour near the screen
+    /// (B11, B12 and B16 are charcoal, wood, orange and green; nothing in them sits within 100 of #0047BB).
+    /// </summary>
+    public const double MaxEntryLowThreshold = 90;
     public const long DefaultMaxBytes = 1_000_000;
     public const int MinDownscaleSide = 512;
 
@@ -61,7 +73,11 @@ public static class BuiltinInstaller
         keying.Validate();
         if (entries.Count == 0) throw new ArgumentException("沒有要安裝的項目。");
         foreach (var e in entries)
+        {
             if (!IdPattern.IsMatch(e.Id)) throw new ArgumentException($"不合法的編號：{e.Id}（只接受 B01 這種格式）。");
+            if (e.Low is > MaxEntryLowThreshold)
+                throw new ArgumentException($"{e.Id} 的 low 不可超過 {MaxEntryLowThreshold}。");
+        }
         var dup = entries.GroupBy(e => e.Id).FirstOrDefault(g => g.Count() > 1);
         if (dup is not null) throw new ArgumentException($"編號重複：{dup.Key}");
 
@@ -84,7 +100,7 @@ public static class BuiltinInstaller
             var src = PngCodec.Decode(rawBytes);
             var opts = new KeyingOptions
             {
-                LowThreshold = keying.LowThreshold, HighThreshold = entry.High ?? keying.HighThreshold,
+                LowThreshold = entry.Low ?? keying.LowThreshold, HighThreshold = entry.High ?? keying.HighThreshold,
                 EdgeRadius = keying.EdgeRadius, SamplingRadius = keying.SamplingRadius,
             };
             if (entry.Background.Equals("auto", StringComparison.OrdinalIgnoreCase)) opts.EstimateBackground = true;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BEAR_CELLS, bubbleFor, deskHandoffLine, deskLabelEdge, dragTarget, fitsInGrid, placeBear } from "../src/studio/placement.ts";
+import { BEAR_CELLS, bubbleFor, deskHandoffLine, deskLabelEdge, dragTarget, fitsInGrid, idlePoseFor, placeBear } from "../src/studio/placement.ts";
 import type { StudioLayout, StudioObject } from "../src/contracts.ts";
 
 const obj = (o: Partial<StudioObject> & Pick<StudioObject, "id" | "gridX" | "gridY">): StudioObject => ({
@@ -23,7 +23,7 @@ const layout: StudioLayout = {
   waypoints: [],
   objects: [
     obj({ id: "ws-editor-bear", kind: "workstation", gridX: 2, gridY: 2, widthCells: 4, heightCells: 3, assignedBotId: "editor-bear" }),
-    obj({ id: "coffee-1", kind: "interactiveAnchor", gridX: 1, gridY: 9, widthCells: 2, heightCells: 2 }),
+    obj({ id: "coffee-1", kind: "interactiveAnchor", behavior: "coffee", gridX: 1, gridY: 9, widthCells: 2, heightCells: 2 }),
   ],
 };
 
@@ -208,4 +208,31 @@ test("a desk's job label is pinned to the floor edge it would otherwise spill ov
   assert.equal(deskLabelEdge(floor, { gridX: 0 }, desk(0)), "left");
   assert.equal(deskLabelEdge(floor, { gridX: 10 }, desk(10)), null);
   assert.equal(deskLabelEdge(floor, { gridX: 20 }, desk(20)), null); // 20 + 3 + 0.45 still fits in 24
+});
+
+const idleLayout: StudioLayout = {
+  ...layout,
+  objects: [
+    ...layout.objects,
+    obj({ id: "sofa-1", kind: "interactiveAnchor", behavior: "lounge", gridX: 10, gridY: 9, widthCells: 4, heightCells: 3 }),
+    obj({ id: "charger-1", kind: "interactiveAnchor", behavior: "charge", gridX: 5, gridY: 9, widthCells: 2, heightCells: 2 }),
+    obj({ id: "drop-1", kind: "interactiveAnchor", behavior: "inboxDropZone", gridX: 18, gridY: 9, widthCells: 2, heightCells: 2 }),
+  ],
+};
+
+test("a bear resting at coffee, lounge or charge gets the shared idle picture B09, B10 or B11", () => {
+  const at = (anchorId: string | null, state: "atAnchor" | "idle" | "walkingToAnchor" = "atAnchor") =>
+    idlePoseFor(idleLayout, { state, anchorId });
+  assert.equal(at("coffee-1")?.assetId, "B09");
+  assert.equal(at("sofa-1")?.assetId, "B10");
+  assert.equal(at("charger-1")?.assetId, "B11");
+});
+
+test("no shared idle picture when the bear is not resting at a coffee, lounge or charge anchor", () => {
+  assert.equal(idlePoseFor(idleLayout, { state: "atAnchor", anchorId: "drop-1" }), null); // a drop zone is not a rest spot
+  assert.equal(idlePoseFor(idleLayout, { state: "atAnchor", anchorId: "gone" }), null);
+  assert.equal(idlePoseFor(idleLayout, { state: "atAnchor", anchorId: null }), null);
+  assert.equal(idlePoseFor(idleLayout, { state: "idle", anchorId: "coffee-1" }), null);
+  assert.equal(idlePoseFor(idleLayout, { state: "walkingToAnchor", anchorId: "coffee-1" }), null);
+  assert.equal(idlePoseFor(idleLayout, { state: "working", anchorId: "coffee-1" }), null);
 });

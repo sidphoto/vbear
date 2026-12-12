@@ -13,7 +13,7 @@ internal static class Cli
         輸入：PNG 檔或資料夾（資料夾只取其中的 .png，不遞迴）。
               單一檔案可用「路徑@底色」覆寫底色，底色為 #RRGGBB 或 auto（取四角估計）。
 
-        install：把 <root>/raw/B01～B08.png 去背後寫進 <root>/keyed/（只寫這一個資料夾，
+        install：把 <root>/raw/B01～B16.png 去背後寫進 <root>/keyed/（只寫這一個資料夾，
               不會寫 raw/）。B02 用 auto 底色，其餘用 #0047BB。root 預設 assets/studio/builtin。
               --review <資料夾> 另外寫深底／淺底總覽與邊緣放大圖（不可在 assets/ 底下）。
               --low 不可超過 65；每張 keyed 超過 --max-bytes（預設 1000000）會等比縮小（不小於 512）。

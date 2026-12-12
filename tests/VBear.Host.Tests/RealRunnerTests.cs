@@ -6,6 +6,7 @@ using VBear.Agents;
 using VBear.Agents.Real;
 using VBear.Core;
 using VBear.Core.Jobs;
+using VBear.Data.Guard;
 using VBear.Data.Jobs;
 using VBear.Mcp;
 
@@ -341,6 +342,47 @@ public sealed class RealRunnerTests : IDisposable
         Assert.Equal("real", line.Kind);
         Assert.StartsWith("會拒絕執行", line.Note);
         Assert.Equal("fake", (await Report(fx)).Bears.Single(b => b.BearId == "design-bear").Kind);
+    }
+
+    private static async Task<JobView> WaitFor(StudioFixture fx, string id, Func<JobView, bool> done)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (true)
+        {
+            var job = (await fx.Client.GetFromJsonAsync<JobView>($"/api/jobs/{id}", Json))!;
+            if (done(job)) return job;
+            if (DateTime.UtcNow > until) throw new TimeoutException($"job {job.Status}: {string.Join(",", job.Log.Select(l => l.Kind))}");
+            await Task.Delay(20);
+        }
+    }
+
+    [Fact]
+    public async Task A_job_blocked_in_real_mode_stays_blocked_on_retry_without_spending_and_can_then_be_cancelled()
+    {
+        using var fx = Host(mode: "real", estimate: "20", cap: "1000");
+        var blocked = await UploadAndWait(fx, JobStatus.Blocked);
+        Assert.Contains("找不到 Editkin", blocked.Error);
+        Assert.Equal(["blocked"], blocked.Log.Select(l => l.Kind));
+
+        // Retry: accepted, but the real runner refuses again (Editkin is still missing); one more log line, no money moves.
+        var retry = await fx.Client.PostAsync($"/api/jobs/{blocked.Id}/retry", null);
+        Assert.Equal(HttpStatusCode.Accepted, retry.StatusCode);
+        var again = await WaitFor(fx, blocked.Id, j => j.Log.Count == 3);
+        Assert.Equal(JobStatus.Blocked, again.Status);
+        Assert.Equal(["blocked", "retried", "blocked"], again.Log.Select(l => l.Kind));
+        Assert.Contains("找不到 Editkin", again.Error);
+        Assert.Empty(again.Artifacts);
+        var spend = (await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!;
+        Assert.Equal(0m, spend.TotalNtd);
+
+        // Cancel: final, and the reason stays.
+        var cancel = await fx.Client.PostAsync($"/api/jobs/{blocked.Id}/cancel", null);
+        Assert.Equal(HttpStatusCode.OK, cancel.StatusCode);
+        var cancelled = await StudioFixture.Read<JobView>(cancel);
+        Assert.Equal(JobStatus.Cancelled, cancelled.Status);
+        Assert.Equal(["blocked", "retried", "blocked", "cancelled"], cancelled.Log.Select(l => l.Kind));
+        Assert.Equal(HttpStatusCode.Conflict, (await fx.Client.PostAsync($"/api/jobs/{blocked.Id}/retry", null)).StatusCode);
+        Assert.Equal(0m, (await fx.Client.GetFromJsonAsync<SpendSnapshot>("/api/guard/spend", Json))!.TotalNtd);
     }
 
     [Fact]

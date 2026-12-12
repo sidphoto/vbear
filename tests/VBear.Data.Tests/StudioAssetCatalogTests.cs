@@ -108,7 +108,7 @@ public class StudioAssetCatalogTests
     {
         var root = FindRepoAssets();
         var catalog = StudioAssetCatalog.Load(root);
-        string[] expected = [.. Enumerable.Range(1, 8).Select(i => $"B0{i}"), "desk", "sofa", "coffee", "charger", "plant"];
+        string[] expected = [.. Enumerable.Range(1, 11).Select(i => $"B{i:00}"), "desk", "sofa", "coffee", "charger", "plant"];
         Assert.Equal(expected.Order(), catalog.AssetIds.Order());
         foreach (var id in expected)
         {

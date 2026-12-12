@@ -3,7 +3,7 @@ import { assetUrl, type JobView, type StudioLayout, type StudioObject } from "./
 import { moveObject } from "./api";
 import { EditkinLamp } from "./EditkinLamp";
 import { dragHasFiles, EDITOR_BEAR_ID, jobLabel, latestJob } from "./jobs";
-import { BEAR_CELLS, blockedBy, bubbleFor, deskHandoffLine, deskLabelEdge, deskTest, dragTarget, fitsInGrid, placeBear } from "./placement";
+import { BEAR_CELLS, blockedBy, bubbleFor, deskHandoffLine, deskLabelEdge, deskTest, dragTarget, fitsInGrid, idlePoseFor, placeBear } from "./placement";
 import type { BearView } from "./state";
 import { hasWorkbench, workbenchTitle } from "../workbenches/registry";
 
@@ -271,10 +271,12 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
           const opensWorkbench = hasWorkbench(b.id) && !editMode;
           const takesFiles = b.id === EDITOR_BEAR_ID && !editMode;
           const benchName = workbenchTitle(b.id);
+          // B09～B11 are one drawing for every bear, so the name tag (in the bear's own colour) says whose it is.
+          const idlePose = place.walking ? null : idlePoseFor(layout, b);
           return (
             <div
               key={b.id}
-              className={`bear state-${b.state}${b.acknowledging ? " acknowledging" : ""}${place.sitting ? " sitting" : " standing"}${place.walking ? " walking" : ""}${opensWorkbench ? " clickable" : ""}`}
+              className={`bear state-${b.state}${b.acknowledging ? " acknowledging" : ""}${place.sitting ? " sitting" : " standing"}${place.walking ? " walking" : ""}${idlePose ? " shared-pose" : ""}${opensWorkbench ? " clickable" : ""}`}
               style={{
                 left: pct(place.x, layout.columns),
                 top: pct(place.y, layout.rows),
@@ -285,6 +287,7 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
               data-state={b.state}
               data-pose={place.sitting ? "sitting" : "standing"}
               data-walking={place.walking ? "true" : undefined}
+              data-idle-pose={idlePose?.assetId}
               data-carrying={b.state === "walkingHandoff" ? "true" : undefined}
               {...(opensWorkbench
                 ? {
@@ -310,11 +313,11 @@ export function OfficeCanvas({ layout, bears, editMode, onLayout, onError, jobs,
               )}
               <img
                 className="bear-img"
-                src={assetUrl(place.sitting ? b.sittingAssetId : b.standingAssetId)}
-                alt={`${b.name}（${place.sitting ? "坐" : "站"}）`}
+                src={assetUrl(idlePose ? idlePose.assetId : place.sitting ? b.sittingAssetId : b.standingAssetId)}
+                alt={idlePose ? `${b.name}（${idlePose.label}）` : `${b.name}（${place.sitting ? "坐" : "站"}）`}
                 draggable={false}
               />
-              <div className="bear-name" style={{ background: b.vColor }}>
+              <div className="bear-name" data-testid={`bear-name-${b.id}`} style={{ background: b.vColor }}>
                 {b.name}
               </div>
             </div>

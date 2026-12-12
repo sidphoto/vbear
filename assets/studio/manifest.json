@@ -74,11 +74,38 @@
       ]
     },
     {
+      "id": "B09",
+      "kind": "bear",
+      "label": "喝咖啡熊（通用待機）",
+      "candidates": [
+        "builtin/keyed/B09.png",
+        "placeholder/B09.svg"
+      ]
+    },
+    {
+      "id": "B10",
+      "kind": "bear",
+      "label": "滑手機熊（通用待機）",
+      "candidates": [
+        "builtin/keyed/B10.png",
+        "placeholder/B10.svg"
+      ]
+    },
+    {
+      "id": "B11",
+      "kind": "bear",
+      "label": "充電熊（通用待機）",
+      "candidates": [
+        "builtin/keyed/B11.png",
+        "placeholder/B11.svg"
+      ]
+    },
+    {
       "id": "desk",
       "kind": "furniture",
       "label": "工位桌",
       "candidates": [
-        "builtin/keyed/desk.png",
+        "builtin/keyed/B12.png",
         "placeholder/desk.svg"
       ]
     },
@@ -87,7 +114,7 @@
       "kind": "furniture",
       "label": "沙發",
       "candidates": [
-        "builtin/keyed/sofa.png",
+        "builtin/keyed/B13.png",
         "placeholder/sofa.svg"
       ]
     },
@@ -96,7 +123,7 @@
       "kind": "furniture",
       "label": "咖啡機",
       "candidates": [
-        "builtin/keyed/coffee.png",
+        "builtin/keyed/B14.png",
         "placeholder/coffee.svg"
       ]
     },
@@ -105,7 +132,7 @@
       "kind": "furniture",
       "label": "充電座",
       "candidates": [
-        "builtin/keyed/charger.png",
+        "builtin/keyed/B15.png",
         "placeholder/charger.svg"
       ]
     },
@@ -114,7 +141,7 @@
       "kind": "furniture",
       "label": "盆栽",
       "candidates": [
-        "builtin/keyed/plant.png",
+        "builtin/keyed/B16.png",
         "placeholder/plant.svg"
       ]
     }
